@@ -2,6 +2,7 @@
 """An isolated lab controller; only stdlib required. Never kills by saved PID."""
 import argparse
 import fcntl
+import http.client
 import json
 import os
 from pathlib import Path
@@ -20,12 +21,16 @@ ROOT = Path(os.environ.get("AI_LAB_ROOT", str(USER_HOME / "AI-Lab"))).expanduser
 MARKER = ROOT / ".ai-lab-owned.json"
 DIRECTORIES = (
     "home", "bin", "envs", "tools", "python", "cache", "config", "data",
-    "state", "tmp", "packages", "engines", "logs", "run", "studio", "studio/sessions",
+    "state", "tmp", "packages", "engines", "logs", "run", "studio",
     "models", "models/gguf", "models/library", "models/huggingface", "models/ollama",
     "data/hermes", "data/hermes-desktop",
 )
 ENGINES = ("llama", "ollama", "mlx", "vllm", "hermes", "hermes-desktop")
 STUDIO_URL = "http://127.0.0.1:8787/"
+LLAMA_PORT = 8080
+VLLM_PORT = 8082
+STUDIO_PORT = 8787
+SHUTDOWN_SECONDS = 40
 SYS_PYTHON = sys.executable
 
 class LabError(Exception):
@@ -240,10 +245,36 @@ def run_tool(cmd):
 def port_free(port):
     with socket.socket() as s:
         try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.bind(("127.0.0.1", port))
             return True
         except OSError:
             return False
+
+def dashboard_state():
+    """Only query the local managed dashboard. Never use shell proxy settings."""
+    conn = http.client.HTTPConnection("127.0.0.1", STUDIO_PORT, timeout=1)
+    try:
+        conn.request("GET", "/api/state")
+        response = conn.getresponse()
+        if response.status != 200:
+            return None
+        raw = response.read(2 * 1024 * 1024 + 1)
+        if len(raw) > 2 * 1024 * 1024:
+            return None
+        state = json.loads(raw)
+        engines = state.get("engines")
+        if state.get("root") != str(ROOT) or not isinstance(engines, dict):
+            return None
+        if not all(isinstance(engines.get(name), dict) for name in ("llama", "vllm")):
+            return None
+        # Readiness checks and CLI output deliberately omit the dashboard's
+        # CSRF token and any unrelated state.
+        return {name: engines[name] for name in ("llama", "vllm")}
+    except (OSError, http.client.HTTPException, ValueError, AttributeError):
+        return None
+    finally:
+        conn.close()
 
 def supervise(nonce, fd):
     verify()
@@ -275,7 +306,7 @@ def supervise(nonce, fd):
                 if stopping or read_json(stop_path).get("nonce") == nonce:
                     stopped = True
                     break
-                if result["status"] == "starting" and not port_free(8787):
+                if result["status"] == "starting" and dashboard_state() is not None and child.poll() is None:
                     result["status"] = "running"
                     write_json(status_path, result)
                 time.sleep(.2)
@@ -288,12 +319,15 @@ def supervise(nonce, fd):
         if child is not None and child.poll() is None:
             child.terminate()  # This is our own unreaped child, not a saved arbitrary PID.
             try:
-                child.wait(timeout=20)
+                child.wait(timeout=SHUTDOWN_SECONDS)
             except subprocess.TimeoutExpired:
                 # Don't blindly kill the process: snapshot cleanup / owned model happens in Studio.
                 child.wait()
         if stopped:
-            result["status"] = "stopped"
+            if child is not None and child.returncode == 0:
+                result["status"] = "stopped"
+            else:
+                result.update(status="failed", detail="Dashboard shutdown did not report success. See studio.log; no unrelated processes were touched.")
         write_json(status_path, result)
         os.close(operation)
         os.close(fd)
@@ -339,25 +373,46 @@ def start(foreground=False):
 def stop():
     verify()
     if not is_running():
-        print("Studio is already stopped.")
+        old = read_json(ROOT / "run" / "studio.json")
+        if old and old.get("status") != "stopped":
+            print("No active dashboard supervisor. Last shutdown unconfirmed; check ./lab doctor and logs. No arbitrary PIDs were signaled.")
+        else:
+            print("Dashboard is already stopped.")
         return
     state = read_json(ROOT / "run" / "studio.json")
     nonce = state.get("nonce")
     if not isinstance(nonce, str) or not nonce:
         fail("Studio control state is missing; refusing to signal any process by PID.")
     write_json(ROOT / "run" / "studio-stop.json", {"nonce": nonce})
-    deadline = time.monotonic() + 25
+    deadline = time.monotonic() + SHUTDOWN_SECONDS + 5
     while time.monotonic() < deadline and is_running():
         time.sleep(.2)
     if is_running():
         fail("Studio is still shutting down. No forced process termination was attempted.")
-    print("Studio stopped.")
+    final = read_json(ROOT / "run" / "studio.json")
+    if final.get("nonce") != nonce or final.get("status") != "stopped":
+        fail(final.get("detail", "Dashboard shutdown could not be confirmed; review the logs."))
+    print("Dashboard and its managed llama.cpp / vLLM servers stopped.")
 
 def status():
     verify()
     print("Root:", ROOT)
-    print("Studio:", json.dumps(read_json(ROOT / "run" / "studio.json")) if is_running() else "not running")
-    print("API:", "http://127.0.0.1:8080/v1")
+    active = is_running()
+    state = read_json(ROOT / "run" / "studio.json")
+    print("Studio:", state.get("status", "starting") if active else "not running")
+    if state.get("detail"):
+        print("Last dashboard detail:", state["detail"])
+    engine_states = dashboard_state() if active else None
+    for name, port in (("llama", LLAMA_PORT), ("vllm", VLLM_PORT)):
+        info = engine_states.get(name, {}) if engine_states else {}
+        endpoint = info.get("endpoint") or f"http://127.0.0.1:{port}/v1"
+        label = info.get("status", "not reporting" if active else "not managed by dashboard")
+        print(f"{name} server: {label}  {endpoint}")
+        if info.get("model"):
+            print("  model:", info["model"])
+        if info.get("detail"):
+            print("  detail:", info["detail"])
+    print("Hermes default provider: http://127.0.0.1:8080/v1 (configured separately; not changed by dashboard)")
     for name, executable in (("llama", "llama-server"), ("ollama", "ollama"), ("mlx", "mlx_lm.server"), ("vllm", "vllm"), ("hermes", "hermes"), ("hermes-desktop", "hermes-desktop")):
         path = ROOT / "bin" / executable
         print(f"{name:8} {'installed' if path.is_file() and os.access(path, os.X_OK) else 'not installed'}")
@@ -371,7 +426,9 @@ def doctor():
     print("GGUF model directory:", ROOT / "models" / "gguf")
     print("Logs:", ROOT / "logs")
     print("Port 8787:", "available" if port_free(8787) else "occupied")
-    print("Port 8080:", "available" if port_free(8080) else "occupied")
+    print("Port 8080 (default llama.cpp):", "available" if port_free(LLAMA_PORT) else "occupied")
+    print("Port 8082 (default vLLM):", "available" if port_free(VLLM_PORT) else "occupied")
+    print("Port 9120 (Hermes browser):", "available" if port_free(9120) else "occupied")
     print("Native engine support:", sys.platform == "darwin" and platform.machine() == "arm64")
 
 def hermes_ui(action, no_open=False):

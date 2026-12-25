@@ -1,200 +1,200 @@
 "use strict";
 const $=id=>document.getElementById(id);
-let state=null,active=null,messages=[],flight=null,busy=false,selectInitialized=false,noticeTimer=null,saveChain=Promise.resolve(),generation=0;
-const models=()=>state?.models||[];
-const engine=()=>state?.engine||{status:"offline"};
-const fmtBytes=n=>Number.isFinite(n)?(n/1073741824).toFixed(2)+" GiB":"";
-function tell(text,kind="error"){
-  clearTimeout(noticeTimer);
-  const n=$("notice");n.textContent=text;n.className=kind;n.hidden=!text;
-  if(kind==="info") noticeTimer=setTimeout(()=>n.hidden=true,4500);
-}
-async function api(path,body){
+const meta={
+ llama:{name:"llama.cpp",eyebrow:"NATIVE INFERENCE · GGUF",description:"Configure local GGUF inference, context, GPU offload, sampling defaults and server networking.",glyph:"◈",log:"llama-server.log",port:8080},
+ vllm:{name:"vLLM Metal",eyebrow:"NATIVE INFERENCE · APPLE SILICON",description:"Configure native Metal inference, MLX/HF models, selected experimental GGUF models, memory and batching.",glyph:"▦",log:"vllm.log",port:8082}
+};
+let engine="llama",view="settings",csrf="",busy=false,seq=0,noticeTimer=null,logText="",revealedKey=null,showAdvanced=false;
+const stores={llama:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}},vllm:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}}};
+const current=()=>stores[engine];
+const labelStatus=s=>({ready:"Ready",running:"Running",loading:"Loading",starting:"Starting",failed:"Error",error:"Error",offline:"Offline",stopped:"Offline",missing:"Not installed",stopping:"Stopping",unhealthy:"Unhealthy"})[s]||"Offline";
+const isRunning=s=>["ready","running","loading","starting","stopping","unhealthy"].includes(s);
+const readable=x=>String(x??"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());
+const fmtBytes=n=>Number.isFinite(n)?n===0?"0 B":n>=1073741824?(n/1073741824).toFixed(2)+" GiB":n>=1048576?(n/1048576).toFixed(1)+" MiB":n>=1024?(n/1024).toFixed(1)+" KiB":n+" B":"—";
+const fmtTime=s=>Number.isFinite(s)?(s>=3600?Math.floor(s/3600)+"h ":"")+(s>=60?Math.floor(s%3600/60)+"m ":"")+Math.floor(s%60)+"s":"—";
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const isDirty=()=>!equal(current().settings,current().draft);
+function tell(text,kind="error"){clearTimeout(noticeTimer);const n=$("notice");n.textContent=text;n.className=kind;n.hidden=!text;if(kind==="info")noticeTimer=setTimeout(()=>n.hidden=true,4200);}
+async function api(path,query,body,force=false){
   const options={cache:"no-store",credentials:"same-origin"};
-  if(body!==undefined){options.method="POST";options.headers={"Content-Type":"application/json","X-Lab-Token":state?.csrf||""};options.body=JSON.stringify(body);}
-  const r=await fetch("/api/"+path,options);
-  let j;
-  try{j=await r.json()}catch{throw new Error("Runtime returned an invalid response ("+r.status+").")}
+  if(body!==undefined){options.method="POST";options.headers={"Content-Type":"application/json","X-Lab-Token":csrf};options.body=JSON.stringify(body);}
+  const r=await fetch("/api/"+path+(query?"?engine="+encodeURIComponent(query)+(force?"&refresh=1":""):""),options);
+  let j;try{j=await r.json()}catch{throw new Error("Runtime returned an invalid response ("+r.status+").")}
   if(!r.ok)throw new Error(j.error?.message||j.error||j.message||("Request failed ("+r.status+")"));
+  if(j.csrf)csrf=j.csrf;
   return j;
 }
-function renderSessions(){
-  const wrap=$("sessions");wrap.replaceChildren();
-  const sessions=state?.sessions||[];
-  $("sessionCount").textContent=String(sessions.length);
-  if(!sessions.length){const p=document.createElement("p");p.className="subtle";p.textContent="Your chats will appear here.";wrap.append(p);}
-  for(const item of sessions){
-    const b=document.createElement("button");b.type="button";b.className="session"+(item.id===active?" active":"");
-    b.disabled=!!flight||busy;b.setAttribute("aria-current",item.id===active?"true":"false");
-    const icon=document.createElement("span");icon.textContent="◇";icon.setAttribute("aria-hidden","true");
-    const text=document.createElement("span");text.textContent=item.title||"Conversation";
-    b.append(icon,text);b.title=text.textContent;b.addEventListener("click",()=>openSession(item.id));wrap.append(b);
+function normalizeFields(fields){
+  if(Array.isArray(fields))return fields.flatMap(f=>Array.isArray(f.fields)?f.fields.map(x=>({...x,group:x.group||f.name||f.label||f.group})):f);
+  if(fields&&typeof fields==="object")return Object.entries(fields).flatMap(([group,x])=>Array.isArray(x)?x.map(f=>({...f,group:f.group||group})):[]);
+  return [];
+}
+function readConfig(j,s,discard=false){
+  const dirty=!equal(s.settings,s.draft),previous=s.settings;
+  s.fields=normalizeFields(j.fields);s.presets=Array.isArray(j.presets)?j.presets:Object.entries(j.presets||{}).map(([name,settings])=>({name,settings}));
+  s.settings={...j.settings};s.modelDir=j.model_dir||s.modelDir;
+  if(!s.initialized||discard||!dirty){s.draft={...s.settings};}
+  else if(!equal(previous,s.settings)){
+    const changed=Object.fromEntries(Object.entries(s.draft).filter(([k,v])=>!equal(v,previous[k])));
+    s.draft={...s.settings,...changed};
   }
+  s.initialized=true;
+}
+async function readAll(target=engine,discard=false){
+  const s=stores[target],old=seq;
+  const [c,m,st]=await Promise.all([api("config",target),api("models",target,undefined,true),api("status",target)]);
+  if(target!==engine||old!==seq)return;
+  readConfig(c,s,discard);s.models=Array.isArray(m)?m:m.models||[];
+  s.modelDir=m.model_dir||s.modelDir;s.root=c.root||st.root||s.root;
+  s.status=st.engine&&typeof st.engine==="object"?st.engine:st;
+  renderAll();
+}
+async function poll(){
+  for(const target of ["llama","vllm"]){
+    try{const j=await api("status",target);stores[target].status=j.engine&&typeof j.engine==="object"?j.engine:j;updateDot(target);}
+    catch(e){if(target===engine){$("monitorDetail").textContent="Cannot refresh status: "+e.message;}}
+  }
+  renderStatus();renderActions();
+  if(view==="logs")await loadLogs();
+  else if(!revealedKey){await loadLogs(true);}
+}
+function updateDot(target){const s=stores[target].status.status||"offline";$(target==="llama"?"llamaDot":"vllmDot").className="dot "+s;}
+function renderAll(){
+  renderTitle();renderSettings();renderModels();renderStatus();renderActions();renderView();
+}
+function renderTitle(){
+  const m=meta[engine];$("engineTitle").replaceChildren(document.createTextNode(m.name),Object.assign(document.createElement("span"),{className:"title-period",textContent:"."}));
+  $("engineEyebrow").textContent=m.eyebrow;$("heroDescription").textContent=m.description;$("heroGlyph").textContent=m.glyph;$("logTitle").textContent=m.log;
+  
+  document.querySelectorAll("[data-engine]").forEach(el=>el.classList.toggle("active",el.dataset.engine===engine));
+  $("rootPath").textContent=current().root||current().modelDir||"AI-Lab";
+}
+function renderView(){
+  for(const v of ["settings","models","logs"]){$(v+"View").hidden=v!==view;}
+  document.querySelectorAll("button[data-view]:not(.text-link)").forEach(el=>{el.classList.toggle("active",el.dataset.view===view);if(el.classList.contains("tab"))el.setAttribute("aria-current",el.dataset.view===view?"page":"false");});
+}
+function setView(v){if(!["settings","models","logs"].includes(v))return;view=v;renderView();$("mainScroll").scrollTop=0;closeSidebar();if(v==="logs")loadLogs();}
+function closeSidebar(){$("sidebar").classList.remove("visible");$("mobileNav").setAttribute("aria-expanded","false");}
+async function selectEngine(target){
+  if(target===engine||busy)return;engine=target;seq++;revealedKey=null;$("keyValue").hidden=true;$("apiKey").textContent="";$("revealKey").textContent="Reveal API key";closeSidebar();tell("");
+  renderAll();
+  busy=true;renderActions();try{await readAll(target);}catch(e){tell(e.message);}finally{busy=false;renderActions();await loadLogs(true);}
+}
+function groupIcon(g){const value=String(g).toLowerCase();return value.includes("model")?"◈":value.includes("memory")||value.includes("gpu")?"▦":value.includes("server")||value.includes("network")||value.includes("endpoint")?"≋":value.includes("sampl")||value.includes("generation")?"≛":value.includes("batch")||value.includes("performance")?"▤":"⊞";}
+function optionObject(x){return x!==null&&typeof x==="object"?{value:x.value??x.id??x.name,label:x.label??x.name??x.value??x.id}: {value:x,label:x};}
+function makeField(f){
+  const s=current(),wrap=document.createElement("div");wrap.className="field";
+  const label=document.createElement("label");const id="field-"+f.key;label.htmlFor=id;label.textContent=f.label||readable(f.key);
+  const type=String(f.type||"text").toLowerCase(),value=s.draft[f.key]??f.default??"";
+  let input,parse;
+  if(["boolean","bool","checkbox","toggle"].includes(type)){
+    input=document.createElement("input");input.type="checkbox";input.checked=!!value;label.className="check-label";label.append(input);wrap.append(label);parse=()=>input.checked;
+  }else if(type==="model"||type==="auxiliary"||type==="select"||Array.isArray(f.options)||Array.isArray(f.choices)||(f.key==="model"&&engine==="vllm"&&["local","gguf"].includes(s.draft.source||"local"))){
+    input=document.createElement("select");const isModel=type==="model"||f.key==="model"||f.key==="model_id";
+    const auxiliary=type==="auxiliary";const opts=(isModel||auxiliary)?s.models.filter(m=>(!auxiliary||m.kind===f.kind||(f.kind==="draft"&&m.eligible!==false))&&(engine!=="vllm"||!isModel||(s.draft.source==="gguf"?m.format==="gguf":m.format==="safetensors"||!m.format))).map(m=>({value:m.id,label:(m.name||m.id)+(Number.isFinite(m.bytes)?" · "+fmtBytes(m.bytes):""),disabled:!auxiliary&&m.eligible===false,reason:m.reason})): (f.options||f.choices||[]).map(optionObject);
+    if(isModel||auxiliary||!opts.length)input.append(new Option(auxiliary?"None":opts.length?"Select a model…":"No models found",""));
+    for(const opt of opts){const labels={local:"Local Safetensors / MLX",hf:"Hugging Face repository",gguf:"Local GGUF (experimental)",hf_gguf:"Hugging Face GGUF (experimental)"};const optionLabel=f.key==="source"&&engine==="vllm"?labels[opt.value]||opt.label:opt.label;const op=new Option(String(optionLabel??opt.value),String(opt.value));op.disabled=!!opt.disabled;op.title=opt.reason||String(opt.label??opt.value);input.append(op);}
+    if(value!==""&&!Array.from(input.options).some(o=>o.value===String(value))){const missing=new Option(String(value)+" · unavailable",String(value));missing.disabled=true;input.append(missing);}
+    input.value=String(value);
+    parse=()=>{const match=opts.find(o=>String(o.value)===input.value);return match?match.value:input.value;};
+    wrap.append(label,input);
+  }else if(type==="textarea"){
+    input=document.createElement("textarea");input.value=String(value);input.rows=3;parse=()=>input.value;wrap.append(label,input);
+  }else{
+    input=document.createElement("input");const numeric=["integer","int","number","float"].includes(type);input.type=numeric?"number":type==="password"?"password":"text";input.value=String(value);
+    if(numeric){input.required=true;if(Number.isFinite(f.min))input.min=String(f.min);if(Number.isFinite(f.max))input.max=String(f.max);input.step=String(f.step??(["float","number"].includes(type)?"any":1));}
+    if(f.placeholder)input.placeholder=String(f.placeholder);else if(engine==="vllm"&&f.key==="model"&&s.draft.source==="hf_gguf")input.placeholder="namespace/repository:QUANT";
+    parse=()=>numeric?(input.value===""?null:Number(input.value)):input.value;wrap.append(label,input);
+  }
+  input.id=id;input.dataset.key=f.key;input.disabled=!!f.disabled||!!f.readonly;
+  input.addEventListener("input",()=>{if(!input.checkValidity()){$("dirtyBadge").hidden=false;renderActions();return;}s.draft[f.key]=parse();renderActions();});
+  input.addEventListener("change",()=>{if(input.checkValidity()){s.draft[f.key]=parse();if(f.key==="source"&&engine==="vllm"){s.draft.model="";renderSettings();}renderActions();}});
+  if(f.help||f.description){const small=document.createElement("small");small.id=id+"-help";small.textContent=f.help||f.description;input.setAttribute("aria-describedby",small.id);wrap.append(small);}
+  return wrap;
+}
+function renderSettings(){
+  const s=current(),groups=$("settingsGroups");groups.replaceChildren();const grouped=new Map();const q=$("settingsSearch").value.trim().toLowerCase();
+  for(const f of s.fields){if(!f.key)continue;const g=f.group||"General";if(!grouped.has(g))grouped.set(g,[]);grouped.get(g).push(f);}
+  for(const [group,fields] of grouped){const card=document.createElement("section");card.className="setting-group";const visible=fields.filter(f=>(!f.visible_if||Object.entries(f.visible_if).every(([key,value])=>Array.isArray(value)?value.includes(s.draft[key]):value===s.draft[key]))&&(!q||[f.label,f.key,f.help,group].some(v=>String(v||"").toLowerCase().includes(q))));card.hidden=visible.length===0;const head=document.createElement("div");head.className="group-head";
+    const icon=document.createElement("span");icon.className="group-icon";icon.textContent=groupIcon(group);icon.setAttribute("aria-hidden","true");const text=document.createElement("div"),h=document.createElement("h3"),small=document.createElement("small");h.textContent=group;small.textContent=fields.length+" settings";text.append(h,small);head.append(icon,text);card.append(head);
+    const advanced=fields.filter(f=>f.advanced),basic=fields.filter(f=>!f.advanced);for(const f of basic){const item=makeField(f);item.hidden=!visible.includes(f);card.append(item);}if(advanced.length){const more=document.createElement("details");more.className="advanced-fields";more.open=showAdvanced||!!q||!basic.length;const summary=document.createElement("summary");summary.textContent="Advanced ("+advanced.length+")";more.append(summary);for(const f of advanced){const item=makeField(f);item.hidden=!visible.includes(f);more.append(item);}more.hidden=!advanced.some(f=>visible.includes(f));card.append(more);}groups.append(card);}
+  $("settingsCount").textContent=s.fields.length+" settings";$("expandAdvanced").textContent=showAdvanced?"Hide advanced":"Show advanced";
+  if(!s.fields.length){const p=document.createElement("div");p.className="loading-block";p.textContent=s.initialized?"No settings returned by this runtime.":"Loading runtime settings…";groups.append(p);}
+  const presets=$("presetButtons");presets.replaceChildren();$("presets").hidden=!s.presets.length;
+  for(const preset of s.presets){if(!preset||!(preset.settings||preset.values))continue;const b=document.createElement("button");b.textContent=preset.name||preset.label||"Profile";b.title=preset.description||preset.help||"";b.addEventListener("click",()=>{if(busy)return;s.draft={...s.draft,...(preset.settings||preset.values)};renderSettings();renderActions();tell("Profile applied. Save settings or start the server to use it.","info");});presets.append(b);}
 }
 function renderModels(){
-  const s=$("model"),previous=s.value,current=engine().model;
-  s.replaceChildren();const all=models();
-  const first=new Option(all.length?"Choose a GGUF…":"No models found","");
-  s.append(first);
-  for(const m of all){
-    const option=new Option(m.id+(m.bytes?" · "+fmtBytes(m.bytes):"")+(m.eligible===false?" · unavailable":""),m.id);
-    option.disabled=m.eligible===false;option.title=m.reason||m.id;s.append(option);
+  const s=current(),rows=$("modelRows");rows.replaceChildren();$("modelDirectory").textContent=s.modelDir?"Local directory: "+s.modelDir:"Models in your lab directory";
+  $("navCount").textContent=String(s.models.length);$("tabCount").textContent=String(s.models.length);
+  const q=$("modelSearch").value.toLowerCase(),filter=$("modelFilter").value,list=s.models.filter(m=>(!q||[m.id,m.name,m.reason,m.architecture,m.kind].some(v=>String(v||"").toLowerCase().includes(q)))&&(filter==="all"||filter==="eligible"&&m.eligible!==false||filter==="other"&&m.eligible===false));
+  for(const m of list){
+    const row=document.createElement("article");row.className="model-row";const icon=document.createElement("span");icon.className="model-icon";icon.textContent="◈";const body=document.createElement("div"),title=document.createElement("b"),detail=document.createElement("small");title.textContent=m.name||m.id;
+    detail.textContent=[m.format==="gguf"&&engine==="vllm"?"GGUF · experimental":m.kind||m.architecture|| (engine==="llama"?"GGUF":"MLX / HF"),Number.isFinite(m.bytes)?fmtBytes(m.bytes):"",m.shards>1?m.shards+" shards":"",m.reason||""].filter(Boolean).join(" · ");body.append(title,detail);
+    const button=document.createElement("button");button.className="secondary model-use";button.textContent=m.eligible===false?"Unavailable":"Use model";button.disabled=m.eligible===false||busy;
+    button.addEventListener("click",()=>{const field=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id");if(!field){tell("This runtime has no model selector.");return;}s.draft[field.key]=m.id;if(engine==="vllm")s.draft.source=m.format==="gguf"?"gguf":"local";renderSettings();renderActions();setView("settings");});row.append(icon,body,button);rows.append(row);
   }
-  if(previous && all.some(m=>m.id===previous&&m.eligible!==false))s.value=previous;
-  else if(current&&all.some(m=>m.id===current&&m.eligible!==false))s.value=current;
-  else if(!selectInitialized){s.value=all.find(m=>m.eligible!==false)?.id||"";}
-  if(!selectInitialized&&current&&engine().context)$("context").value=String(engine().context);
-  if(all.length)selectInitialized=true;
-  $("modelCount").textContent=all.length+" GGUF";$("modelCount").title=all.filter(m=>m.eligible!==false).length+" loadable";
-  $("modelDir").textContent=(state?.root?"Lab: "+state.root+"\n":"")+"Models: "+(state?.model_dir||"models/gguf");
-  $("endpoint").textContent=state?.endpoint||"http://127.0.0.1:8080/v1";
+  if(!list.length){const empty=document.createElement("div");empty.className="empty-models";const title=document.createElement("strong");title.textContent=s.models.length?"No matching models":"No models found";const body=document.createElement("p");body.textContent=s.models.length?"Try another filter.":engine==="llama"?"Place supported GGUF files in the lab model directory, then rescan.":"Place supported local MLX/Hugging Face model folders or eligible experimental GGUFs in the lab model directory, then rescan.";empty.append(title,body);rows.append(empty);}
 }
-function controls(){
-  const e=engine(),loaded=e.status==="ready",pending=!!flight||busy;
-  const reason=models().find(m=>m.id===$("model").value)?.reason; $("selectedReason").textContent=reason||""; $("selectedReason").hidden=!reason;
-  const s=$("engineBadge"),title=e.status==="ready"?"Ready":e.status==="loading"?"Loading":e.status==="failed"?"Error":"Offline";
-  s.className="status "+e.status;s.lastElementChild.textContent=title;
-  $("engineDetail").textContent=(e.model?e.model+"\n":"")+(e.context?e.context.toLocaleString()+" tokens · ":"")+(e.detail||title);
-  $("composeModel").textContent=e.model&&loaded?e.model:"No model loaded";
-  $("prompt").disabled=!loaded||pending;$("prompt").placeholder=loaded?"Message your model...":"Load a model to begin...";
-  $("send").disabled=!loaded||pending||!$("prompt").value.trim();$("stopChat").hidden=!flight;
-  $("load").disabled=!$("model").value||pending||e.status==="loading";
-  $("unload").disabled=pending||e.status==="offline";
-  $("model").disabled=pending;$("context").disabled=pending;$("maxTokens").disabled=pending;$("systemPrompt").disabled=pending;$("temp").disabled=pending;
-  $("newChat").disabled=pending;
-  $("emptyDesc").textContent=loaded?"Ask anything, work through an idea, or start a coding session.":e.status==="loading"?"Your model is loading. This can take a moment.":"Load a model to start a private conversation. No data goes to a cloud service.";
-  document.querySelectorAll(".starter button").forEach(b=>b.disabled=!loaded||pending);
+function metric(label,value,title){const d=document.createElement("div");d.className="metric";const l=document.createElement("span");l.textContent=label;const b=document.createElement("strong");b.textContent=value??"—";if(title)d.title=title;d.append(l,b);return d;}
+function renderStatus(){
+ const s=current(),st=s.status||{},status=st.status||"offline",nice=st.installed===false&&status==="offline"?"Not installed":labelStatus(status),running=isRunning(status),metrics=st.metrics||{};
+ $("engineBadge").className="status "+status;$("engineBadge").lastElementChild.textContent=nice;
+ $("monitorBadge").textContent=nice;$("monitorOrb").className="monitor-orb "+status;$("monitorStatus").textContent=nice;$("monitorDetail").textContent=st.detail||(st.installed===false?"Install with ./install.sh "+engine+".":!running?"Server is not running.":"Managed local process.");
+ $("heroModel").textContent=running?(st.model||st.active_settings?.model||"No model loaded"):(s.draft.model?"Selected: "+s.draft.model:"No model selected");$("heroModel").title=$("heroModel").textContent;
+ $("endpoint").textContent=st.endpoint||"http://127.0.0.1:"+meta[engine].port+"/v1";$("apiAlias").textContent=(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name?"Model alias: "+(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name)+" · ":"")+(st.auth_enabled?"Bearer auth enabled":"OpenAI-compatible API");$("keyPanel").hidden=!(st.auth_enabled||s.settings.api_key_enabled);
+ $("metrics").replaceChildren(metric("Process ID",metrics.pid??st.pid??"—"),metric("Uptime",fmtTime(metrics.uptime_seconds??metrics.uptime??st.uptime_seconds)),metric("Context",metrics.context??st.active_settings?.ctx_size??st.active_settings?.max_model_len??st.context??s.settings.ctx_size??s.settings.max_model_len??"—"),metric("Process RSS",fmtBytes(metrics.rss_bytes??metrics.memory_bytes??st.rss_bytes),"Measured process footprint, if reported"));
+ const extra=Object.entries(metrics).filter(([key,val])=>!["pid","uptime_seconds","uptime","context","rss_bytes","memory_bytes"].includes(key)&&typeof val!=="object"&&val!==null);
+ for(const [key,val] of extra.slice(0,6))$("metrics").append(metric(readable(key),/bytes$/.test(key)?fmtBytes(val):typeof val==="number"?Number(val.toFixed(2)).toLocaleString():String(val)));
+ const modelKey=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id")?.key||"model";
+ const selected=s.models.find(m=>m.id===(running?st.model||st.active_settings?.model:s.draft[modelKey]));
+ $("modelMemory").textContent=fmtBytes(selected?.bytes);
+ $("memoryNote").textContent=selected&&Number.isFinite(selected.bytes)?"On-disk model size, not a GPU memory measurement. Runtime overhead varies.":"File size only when available. Actual unified memory usage varies.";
+ updateDot(engine);
 }
-async function refresh(){
-  try{state=await api("state");renderModels();renderSessions();controls();}
-  catch(e){if(!state)tell(e.message);else $("engineDetail").textContent="Unable to refresh runtime: "+e.message;}
+function renderActions(){
+ const s=current(),st=s.status||{},dirty=isDirty(),running=isRunning(st.status),restart=!!(st.needs_restart||st.restart_required),uninitialized=!s.initialized;
+ const invalid=Array.from(document.querySelectorAll("#settingsGroups input,#settingsGroups select")).some(x=>!x.checkValidity());
+ $("dirtyBadge").hidden=!dirty;$("revert").disabled=busy||(!dirty&&!invalid);$("save").disabled=busy||uninitialized||!dirty||invalid;
+ const transitional=["starting","loading","stopping"].includes(st.status);
+ $("start").disabled=busy||uninitialized||invalid||transitional||running||st.installed===false||!s.draft.model;
+ $("start").replaceChildren(document.createTextNode(running?"Server running ":"Start server "),Object.assign(document.createElement("span"),{textContent:"›"}));
+ $("stop").disabled=busy||(!running&&!(st.status==="failed"||st.status==="error"));
+ $("refresh").disabled=busy;
+ document.querySelectorAll("button[data-engine]").forEach(x=>x.disabled=busy);
+ $("actionTitle").textContent=invalid?"Fix invalid settings":dirty?"Unsaved configuration":restart?"Restart required":running?"Server configured":"Configuration synced";
+ $("actionDetail").textContent=invalid?"Check the bounded values in the settings form.":dirty?"Save settings or apply when starting the server.":restart?"Stop server, then start again to apply saved settings.":"Stored inside the AI Lab workspace.";
 }
-function renderMessages(){
-  const wrap=$("messages");wrap.replaceChildren();$("emptyState").hidden=messages.length>0;
-  for(const message of messages){
-    if(message.role==="system")continue;
-    const article=document.createElement("article");article.className="bubble "+(message.role==="user"?"user":"assistant");
-    const avatar=document.createElement("span");avatar.className="avatar";avatar.textContent=message.role==="user"?"J":"◈";avatar.setAttribute("aria-hidden","true");
-    const content=document.createElement("div");content.className="bubble-body";
-    const role=document.createElement("span");role.className="role";role.textContent=message.role==="user"?"You":"Model";
-    const body=document.createElement("div");body.className="content";body.textContent=message.content;
-    if(message===messages[messages.length-1]&&message.role==="assistant"&&flight)body.classList.add("waiting");
-    content.append(role,body);article.append(avatar,content);wrap.append(article);
-  }
-  $("chatArea").scrollTop=$("chatArea").scrollHeight;
+function takeDraft(){const s=current(),fields=Array.from(document.querySelectorAll("#settingsGroups input,#settingsGroups select"));if(fields.some(x=>!x.checkValidity()))throw new Error("One or more settings contains an invalid value.");return {...s.draft};}
+async function mutate(action,body,success,discard=true){
+ if(busy)return;const target=engine;busy=true;renderActions();
+ try{await api(action,null,{engine:target,...body});await readAll(target,discard);tell(success,"info");}
+ catch(e){tell(e.message);try{const st=await api("status",target);stores[target].status=st;renderStatus();}catch{}}
+ finally{busy=false;renderActions();}
 }
-function closeRail(){ $("conversationRail").classList.remove("visible");$("mobileChats").setAttribute("aria-expanded","false"); }
-function newChat(){
-  if(flight||busy)return;
-  generation++;
-  closeRail();active=null;messages=[];$("systemPrompt").value="";$("prompt").value="";$("metrics").textContent="No generation metrics yet.";
-  renderSessions();renderMessages();controls();$("prompt").focus();
+async function startServer(){
+ try{const settings=takeDraft();await mutate("load",{settings},"Server start requested.");}catch(e){tell(e.message);}
 }
-async function openSession(id){
-  if(flight||busy)return;
-  busy=true;closeRail();controls();renderSessions();
-  try{const session=await api("sessions/"+encodeURIComponent(id));active=session.id;messages=(session.messages||[]).filter(m=>["user","assistant","system"].includes(m.role)&&typeof m.content==="string");$("systemPrompt").value=messages.find(m=>m.role==="system")?.content||"";$("prompt").value="";$("metrics").textContent="No generation metrics for this saved session.";renderMessages();}
-  catch(e){tell(e.message);}finally{busy=false;renderSessions();controls();}
+async function saveSettings(){try{await mutate("config",{settings:takeDraft()},"Configuration saved.");}catch(e){tell(e.message);}}
+async function refresh(){if(busy)return;busy=true;renderActions();try{await readAll(engine);}catch(e){tell(e.message);}finally{busy=false;renderActions();}}
+async function loadLogs(preview=false){
+ const target=engine;try{const j=await api("logs",target);if(target!==engine)return;logText=String(j.logs??j.text??"");$("logPreview").textContent=logText.split("\n").slice(-6).join("\n")||"No log output yet.";if(!preview||view==="logs"){$("logText").textContent=logText||"No runtime logs yet.";}}
+ catch(e){if(target===engine){if(!preview)$("logText").textContent=e.message;else $("logPreview").textContent="No log output available.";}}
 }
-function persist(){
-  const snapshot=messages.filter(m=>m.content!=="").map(({role,content})=>({role,content}));
-  if(!snapshot.some(m=>m.role==="user"))return Promise.resolve();
-  const g=generation;
-  saveChain=saveChain.catch(()=>{}).then(async()=>{
-    if(g!==generation)return;
-    const result=await api("session",Object.assign({messages:snapshot},active?{id:active}:{}));
-    active=result.id;await refresh();
-  }).catch(e=>tell("Conversation could not be saved: "+e.message));
-  return saveChain;
+async function copy(text){try{await navigator.clipboard.writeText(text);tell("Copied to clipboard.","info");}catch{tell("Clipboard not available. Select and copy the text manually.");}}
+async function reveal(){
+ if(revealedKey){revealedKey=null;$("apiKey").textContent="";$("keyValue").hidden=true;$("revealKey").textContent="Reveal API key";return;}
+ try{const target=engine;const j=await api("key",null,{engine:target});if(engine!==target)return;revealedKey=String(j.key||"");if(!revealedKey){tell("No API key is configured.","info");return;}$("apiKey").textContent=revealedKey;$("keyValue").hidden=false;$("revealKey").textContent="Hide API key";}catch(e){tell(e.message);}
 }
-async function load(){
-  if(busy||flight||!$("model").value)return;
-  busy=true;controls();
-  try{await api("load",{model:$("model").value,context:Number($("context").value)});tell("Model launch requested.","info");}
-  catch(e){tell(e.message);}finally{busy=false;await refresh();}
-}
-async function unload(){
-  if(busy||flight)return;busy=true;controls();
-  try{await api("unload",{});tell("Model unloaded.","info");}catch(e){tell(e.message);}finally{busy=false;await refresh();}
-}
-async function send(){
-  const prompt=$("prompt").value.trim(),temp=Number($("temp").value),max=Number($("maxTokens").value);
-  if(!prompt||flight||busy||engine().status!=="ready")return;
-  if(!Number.isSafeInteger(max)||max<1||max>32768){tell("Max output tokens must be between 1 and 32,768.");return;}
-  tell("");messages=messages.filter(m=>m.role!=="system");
-  const sys=$("systemPrompt").value.trim();if(sys)messages.unshift({role:"system",content:sys});
-  messages.push({role:"user",content:prompt});$("prompt").value="";
-  const outgoing=messages.map(m=>({...m}));const answer={role:"assistant",content:""};messages.push(answer);
-  const ctrl=new AbortController();flight=ctrl;controls();renderSessions();renderMessages();
-  let usage=null,timings=null,first=null,err=null,start;
-  $("metrics").textContent="Waiting for first token…";
-  await persist();
-  start=performance.now();
-  try{
-    const response=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json","X-Lab-Token":state?.csrf||""},body:JSON.stringify({messages:outgoing,temperature:temp,max_tokens:max}),signal:ctrl.signal,cache:"no-store"});
-    if(!response.ok||!response.headers.get("content-type")?.includes("text/event-stream")){
-      const j=await response.json().catch(()=>({}));throw new Error(j.error?.message||j.error||j.message||"Chat stream unavailable. ("+response.status+")");
-    }
-    const reader=response.body?.getReader();if(!reader)throw new Error("Streaming is not supported by this browser.");
-    const decoder=new TextDecoder();let buffer="",doneMarker=false;
-    function handle(chunk){
-      for(const l of chunk.split(/\r?\n/)){
-        if(!l.startsWith("data:"))continue;
-        const raw=l.slice(5).trim();
-        if(raw==="[DONE]"){doneMarker=true;continue;}
-        if(!raw)continue;
-        let j;try{j=JSON.parse(raw);}catch{throw new Error("Malformed stream from model.");}
-        if(j.error)throw new Error(j.error.message||j.error);
-        const delta=j.choices?.[0]?.delta?.content;
-        if(typeof delta==="string"&&delta){if(first===null)first=(performance.now()-start)/1000;answer.content+=delta;const last=$("messages").lastElementChild?.querySelector(".content");if(last){last.textContent=answer.content;const area=$("chatArea");area.scrollTop=area.scrollHeight;}}
-        if(j.usage)usage=j.usage;
-        if(j.timings)timings=j.timings;
-      }
-    }
-    while(true){
-      const part=await reader.read();if(part.done)break;
-      buffer+=decoder.decode(part.value,{stream:true});
-      const records=buffer.split(/\r?\n\r?\n/);buffer=records.pop()||"";
-      for(const record of records)handle(record);
-    }
-    buffer+=decoder.decode();if(buffer.trim())handle(buffer);
-    if(!doneMarker&&!ctrl.signal.aborted)throw new Error("The server ended the stream without a completion marker.");
-  }catch(e){if(!ctrl.signal.aborted){err=e;trustError(e);}}
-  finally{
-    flight=null;
-    if(!answer.content)messages=messages.filter(m=>m!==answer);
-    renderMessages();controls();renderSessions();
-    const stats=[];
-    if(ctrl.signal.aborted)stats.push("Stopped");else if(err)stats.push("Interrupted");
-    if(first!==null)stats.push("First token: "+first.toFixed(2)+" s");
-    if(Number.isFinite(usage?.completion_tokens))stats.push(usage.completion_tokens+" output tokens");
-    if(Number.isFinite(timings?.predicted_per_second))stats.push(timings.predicted_per_second.toFixed(1)+" tok/s");
-    stats.push(((performance.now()-start)/1000).toFixed(2)+" s elapsed");
-    $("metrics").textContent=stats.join(" · ");
-    busy=true;controls();renderSessions();await persist();busy=false;renderSessions();controls();$("prompt").focus();
-  }
-}
-function trustError(error){tell(error.message||String(error));}
-async function readLogs(){
-  try{const j=await api("logs");$("logs").textContent=j.text||"No runtime log yet."; $("logs").scrollTop=$("logs").scrollHeight;}
-  catch(e){$("logs").textContent="Failed to read logs: "+e.message;}
-}
-$("model").addEventListener("change",controls);$("prompt").addEventListener("input",controls);
-$("temp").addEventListener("input",()=>{$("tempValue").textContent=Number($("temp").value).toFixed(2);});
-$("newChat").addEventListener("click",newChat);$("refresh").addEventListener("click",refresh);
-$("load").addEventListener("click",load);$("unload").addEventListener("click",unload);
-$("stopChat").addEventListener("click",()=>flight?.abort());
-$("composer").addEventListener("submit",e=>{e.preventDefault();send()});
-$("prompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}});
-document.querySelectorAll(".starter button").forEach(b=>b.addEventListener("click",()=>{$("prompt").value=b.dataset.prompt;controls();$("prompt").focus();}));
-$("copyEndpoint").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("endpoint").textContent);tell("API endpoint copied.","info");}catch{tell("Clipboard not available. Select the endpoint to copy it manually.");}});
-$("logsRefresh").addEventListener("click",readLogs);document.querySelector(".logs-panel").addEventListener("toggle",e=>{if(e.target.open)readLogs()});
-$("mobileChats").addEventListener("click",()=>{const v=$("conversationRail").classList.toggle("visible");$("mobileChats").setAttribute("aria-expanded",String(v));if(v){$("settings").classList.remove("visible");$("mobileControls").setAttribute("aria-expanded","false");}});
-$("mobileControls").addEventListener("click",()=>{closeRail();const visible=$("settings").classList.toggle("visible");$("mobileControls").setAttribute("aria-expanded",String(visible))});
-async function init(){
-  await refresh();
-  // Re-open most recent conversation after a page refresh.
-  if(state?.sessions?.[0]?.id)await openSession(state.sessions[0].id);
-  setInterval(refresh,2500);
-}
+document.querySelectorAll("[data-engine]").forEach(b=>b.addEventListener("click",()=>selectEngine(b.dataset.engine)));
+document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>setView(b.dataset.view)));
+$("mobileNav").addEventListener("click",()=>{const show=$("sidebar").classList.toggle("visible");$("mobileNav").setAttribute("aria-expanded",String(show))});
+$("refresh").addEventListener("click",refresh);$("scanModels").addEventListener("click",refresh);
+$("save").addEventListener("click",saveSettings);$("start").addEventListener("click",startServer);$("stop").addEventListener("click",()=>mutate("unload",{},"Server stopped.",false));
+$("revert").addEventListener("click",()=>{current().draft={...current().settings};renderSettings();renderActions();tell("Discarded unsaved changes.","info");});
+$("settingsSearch").addEventListener("input",renderSettings);$("expandAdvanced").addEventListener("click",()=>{showAdvanced=!showAdvanced;renderSettings();});$("modelSearch").addEventListener("input",renderModels);$("modelFilter").addEventListener("change",renderModels);
+$("refreshLogs").addEventListener("click",()=>loadLogs());$("copyLogs").addEventListener("click",()=>copy(logText));
+$("copyEndpoint").addEventListener("click",()=>copy($("endpoint").textContent));
+$("revealKey").addEventListener("click",reveal);$("copyKey").addEventListener("click",()=>{if(revealedKey)copy(revealedKey);});
+window.addEventListener("beforeunload",e=>{if(Object.values(stores).some(s=>!equal(s.settings,s.draft))){e.preventDefault();e.returnValue="";}});
+async function init(){renderAll();try{const j=await api("state");for(const s of Object.values(stores))s.root=j.root;}catch{}await refresh();await poll();setInterval(poll,2500);}
 init();

@@ -1,7 +1,7 @@
 # Ribbon AI Lab
-A disposable, native Apple Silicon inference workspace. The checkout contains the software; a separate folder contains the installations, models, agent configuration, conversations and caches. No Homebrew, Docker, login item, or shell profile edit required.
+A disposable, native Apple Silicon inference workspace. The checkout contains the software; a separate folder contains the installations, models, agent configuration, runtime settings and caches. No Homebrew, Docker, login item, or shell profile edit required.
 
-![Model Studio in its real empty-library state](docs/model-studio.webp)
+![Runtime Studio: real llama.cpp CPU smoke-test workspace](docs/model-studio.webp)
 
 ## New Mac: clone, install, open
 
@@ -23,11 +23,20 @@ Use the lab's default at `~/AI-Lab` or set a different, **empty** folder outside
 export AI_LAB_ROOT="/Volumes/Fast SSD/AI-Lab"
 ```
 
-Repeat that export for future terminals using a custom location. Choose a normal local APFS filesystem (the importer uses hard links) and leave enough free space for the entire archive **plus** the runtimes. Failed installs keep diagnostic files; rerunning skips successfully installed engines. `./install.sh llama` installs only llama.cpp. `./install.sh --studio-only` is the offline/no-download UI setup; it cannot answer questions by itself.
+Repeat that export for future terminals using a custom location. Choose a normal local APFS filesystem (the importer uses hard links) and leave enough free space for the entire archive **plus** the runtimes. Failed installs keep diagnostic files; rerunning skips successfully installed engines. `./install.sh llama` installs only llama.cpp. `./install.sh --studio-only` is the offline/no-download dashboard setup; it has no installed inference engines.
 
-## Your two UIs
+## Runtime Studio (no chat interface)
 
-**Ribbon Model Studio** — `./lab start` → [open Studio](http://127.0.0.1:8787). Choose a local GGUF, set its context length, and click Load. Wait for **Ready** before chatting. Open a new or saved conversation, tune temperature/output length, stop a stream, inspect logs, or unload to release memory. Token and speed figures use values actually emitted by the engine. No other server or engine is stopped automatically. The API at `http://127.0.0.1:8080/v1` exists only while a model is loaded; the served model name is `local`. A base/completion GGUF may not have a usable chat or tool template. Splits must have every shard in one directory; select shard 1 only. Projectors, MTP and known non-chat GGUFs stay in the archive but are not engine choices. A GGUF being listed is not a guarantee of backend support.
+Run `./lab start` and open [http://127.0.0.1:8787](http://127.0.0.1:8787). This is a **server configuration dashboard**, not a chatbot. Switch between llama.cpp and vLLM Metal, choose the model and settings, then click **Start server**. The monitor displays state, actual process RSS (not total GPU/unified memory), uptime, endpoint, supported engine metrics and logs. Stop the server to free the model. Save settings independently for either engine; changed settings while running are marked **Restart required** and apply when you stop and start. Quick profiles are starting points, not performance guarantees.
+
+- **llama.cpp** — default API `http://127.0.0.1:8080/v1`, alias `local`. GGUF catalog with shard validation and explicit auxiliary/draft/LoRA/projector options. Controls for context, GPU offload layers, threads, logical/microbatch, Flash Attention, K/V cache, memory modes, prompt caching, concurrency, RoPE, template/reasoning, speculative decoding, sampling defaults, API port/auth and diagnostics. A model's own CLI/backend limitations still apply. Built-in llama.cpp browser chat is disabled; API chat completions remain available for external clients.
+- **vLLM Metal** — default API `http://127.0.0.1:8082/v1`, alias `local`. Native Apple Silicon; local MLX/Safetensors model directory or explicitly supplied Hugging Face model. The pinned v0.35.0 plugin also offers experimental text-only **single-file GGUF** mode for selected official architecture/quant families, requiring the original matching tokenizer + configuration (local folder or HF repository). Split GGUFs, unsupported quantization families, multimodal projectors and draft sidecars must not be selected in vLLM; use llama.cpp where supported. A plausible architecture match does not prove full compatibility. Context/concurrency/batching, Metal working-set memory fraction, compute dtype, prefix caching, tool/reasoning parsers, endpoint and generated key. Offline cache mode is the default; intentionally turn it off to download a model. Paged attention and backend/quantization routing depend on the installed Metal plugin; CUDA-specific switches are not provided.
+
+![Experimental vLLM GGUF configuration using synthetic example model references, no live Metal inference](docs/vllm-studio.webp)
+
+Both services bind only to loopback. Configuration rejects arbitrary extra arguments, disallowed paths, conflicting/reserved ports, and unsupported combinations such as a larger microbatch or quantized V cache with Flash Attention disabled. Arbitrary shell tools, remote-code trust, public bind, external media access settings, network tunnels and RPC nodes are deliberately not exposed. API keys are generated and saved in owner-private files under the lab; they are never included in status or log responses. Reveal only explicitly for a trusted local client. vLLM key auth does not cover every native endpoint: never expose these ports to LAN or Internet. Logs can contain model paths and request details, while optional llama prompt caches can persist prompt data locally. The dashboard itself has no conversation/history API or database. If you upgraded from an earlier dashboard, its existing lab data is not automatically erased.
+
+## Hermes clients
 
 **Hermes Desktop** — After loading a **tool-capable** instruct GGUF in Studio, launch the native Mac app using the scoped launcher (quit with Cmd+Q):
 
@@ -41,7 +50,7 @@ Repeat that export for future terminals using a custom location. Choose a normal
 ./lab hermes-ui
 ```
 
-This launches NousResearch's official Desktop workspace in your browser, not a clone of their interface. Its default address is `http://127.0.0.1:9120`. Start it with the command so it can issue a local, one-use login. If you need to select the provider: `./lab run hermes model` → custom OpenAI-compatible → base URL `http://127.0.0.1:8080/v1` → model `local`. If the wizard requires an API key for the local engine, enter a dummy value, not a real cloud key. For heavy coding/tool sessions, Nous recommends at least 64K context. Try a smaller tool-capable quantization before increasing the context; available memory must accommodate weights **and** the KV cache. The Studio default is intentionally smaller for ordinary chat.
+This launches NousResearch's official Desktop workspace in your browser, not a clone of their interface. Its default address is `http://127.0.0.1:9120`. Start it with the command so it can issue a local, one-use login. If you need to select the provider: `./lab run hermes model` → custom OpenAI-compatible → base URL `http://127.0.0.1:8080/v1` → model `local`. If the wizard requires an API key for the local engine, enter a dummy value, not a real cloud key. For heavy coding/tool sessions, Nous recommends at least 64K context. Try a smaller tool-capable quantization before increasing the context; available memory must accommodate weights **and** the KV cache. The dashboard default is intentionally smaller for ordinary serving. To use vLLM instead, manually set Hermes provider base URL to the vLLM endpoint displayed in Studio (default `http://127.0.0.1:8082/v1`), model alias `local`, and its generated key. A changed API port or model alias requires corresponding client changes.
 
 Hermes can take actions with your macOS account’s rights; a redirected home is **data organization, not a security sandbox**. Keep its UI on loopback. Use a separate macOS account for a stronger boundary. Quit the native app with Cmd+Q before using the browser gateway; run `./lab hermes-ui stop` before switching back to native if the gateway is running. Decline prompts to add a login item or updater if you want to keep the installation contained. The native app stays in the lab, not /Applications. Use the scoped launcher instead of installing it again systemwide.
 
@@ -56,7 +65,7 @@ Windows `X:\\ExampleVolume\Models` corresponds to the share `smb://nas.example.i
 ./lab import-models --mounted "/Volumes/ExampleShare/ExampleVolume/Models"
 ```
 
-Every regular file is preserved under `$AI_LAB_ROOT/models/library` with its relative path, including split weights, configs, tokenizers and image models. Copying does **not** convert formats or make every engine compatible. Fully copied files are SHA-256-verified. Reruns verify matching files and resume matching partials; a conflicting destination file is reported instead of replaced. No files are removed from the server. If the source contains symlinks, duplicate case-insensitive names, or special files, import stops rather than copying a wrong target. On a shared Mac, keep the source password out of shell history and optional Keychain storage. For models added by hand, put local GGUFs in `models/gguf/`.
+Every regular file is preserved under `$AI_LAB_ROOT/models/library` with its relative path, including split weights, configs, tokenizers and image models. Copying does **not** convert formats or make every engine compatible. Fully copied files are SHA-256-verified. Reruns verify matching files and resume matching partials; a conflicting destination file is reported instead of replaced. No files are removed from the server. If the source contains symlinks, duplicate case-insensitive names, or special files, import stops rather than copying a wrong target. On a shared Mac, keep the source password out of shell history and optional Keychain storage. For models added by hand, put local GGUFs in `models/gguf/` and local Safetensors/tokenizer directories in `models/library/`.
 
 ## Other engines
 
@@ -67,7 +76,7 @@ All installed CLIs run with the lab home and isolated caches via **`./lab run`**
 | llama.cpp | Load a model from Studio | GGUF (including complete supported split sets) |
 | Ollama | `./lab run ollama serve`; another tab: `./lab run ollama list` | Ollama's managed catalog. Use an Ollama Modelfile whose FROM refers to a compatible local GGUF, then `ollama create` inside the lab. |
 | MLX-LM | `./lab run mlx_lm.server --model "/absolute/path/to/local-mlx-model" --host 127.0.0.1 --port 8081` | Supported MLX directory with tokenizer/config, not a random GGUF |
-| vLLM-Metal | `./lab run vllm serve "/absolute/path/to/supported-model" --host 127.0.0.1 --port 8000` | Matched vLLM + Metal plugin; backend/model/quantization support differs from CUDA vLLM |
+| vLLM-Metal | Load from Studio, or `./lab run vllm serve "/absolute/path/to/supported-model" --host 127.0.0.1 --port 8082` | Matched vLLM + Metal plugin; backend/model/quantization support differs from CUDA vLLM |
 | Hermes | `./lab hermes-ui` or `./lab run hermes` | Agent client using one of the local inference endpoints |
 
 The lab does not install optional LM Studio, system-wide Python, an Ollama login daemon, or an HTTP tunnel. CLI servers started in foreground can be stopped with Ctrl+C.
@@ -78,7 +87,7 @@ The lab does not install optional LM Studio, system-wide Python, an Ollama login
 ./lab status
 ./lab doctor
 ./lab hermes-ui stop         # after quitting native Hermes (Cmd+Q)
-./lab stop                   # stops only this managed Studio and its owned llama engine
+./lab stop                   # stops only this managed Studio and its two owned inference engines
 ./lab update llama           # stop Studio first; new isolated native generation
 ./lab rollback llama         # swap to the retained previous generation
 ./lab uninstall "$HOME/AI-Lab"
@@ -86,7 +95,7 @@ The lab does not install optional LM Studio, system-wide Python, an Ollama login
 
 For a custom root give `./lab uninstall` its exact absolute path instead. Quit Hermes and other running engines first. Uninstall requires you to type the source path and moves the **entire** root to the exact dated sibling it displays. No files are erased automatically. Restore by moving it back to its original path while stopped; reclaim space by trashing only the retired directory when satisfied. The Git checkout is separate and remains untouched.
 
-Runtime assets stay under the root: `engines/` (installations and receipts), `bin/`, `models/`, `studio/sessions/`, `data/hermes/`, `home/`, `config/`, `cache/`, `logs/`, `run/`. Updates resolve current official stable components and record versions, hashes when available, and Python freeze data; this is not a cross-version bit-for-bit lockfile. The previous installed generation remains available on disk. Review receipts before relying on a newly released model/backend combination.
+Runtime assets stay under the root: `engines/` (installations and receipts), `bin/`, `models/`, `studio/` (settings and optional generated API keys), `data/hermes/`, `home/`, `config/`, `cache/`, `logs/`, `run/`. First installation pins the official llama.cpp b13708 build whose CLI was exercised and vLLM-Metal v0.35.0 (its corresponding native core wheel); explicit engine updates resolve current official stable release components. Receipts record versions, artifact hashes when available, and Python freeze data; transitive dependencies are not a cross-version bit-for-bit lockfile. The previous installed generation remains available on disk. Review receipts before relying on a newly released model/backend combination.
 
 **Outside the folder:** Apple's CLT and OS-generated logs, OS/Metal caches as managed by macOS, browser history/cookies, macOS Launch Services/GUI preferences, Keychain, crash reports, and any GitHub or file-share credentials you intentionally save may remain. The installer does not change normal shell profiles, install startup services or erase those items. Running arbitrary tools yourself with absolute output paths can of course create files elsewhere.
 
@@ -96,6 +105,6 @@ Runtime assets stay under the root: `engines/` (installations and receipts), `bi
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 ```
 
-[Read the actual smoke-test results](docs/verification.md) and the [Mac first-boot checklist](tests/mac-acceptance.md). The portable test suite exercises Studio APIs, process ownership, streaming, model discovery/shards, saved sessions and archive import safety. Synthetic fixture output is not a model benchmark. The target Mac, its Metal drivers, SMB password prompt and real library are separate acceptance checks. Start with one small known-compatible model and `./lab doctor`.
+[Read the actual smoke-test results](docs/verification.md) and the [Mac first-boot checklist](tests/mac-acceptance.md). The portable test suite exercises Studio APIs, validated launch settings, process ownership, GPU-independent serving contracts, model discovery/shards, and archive import safety. Real small-model CPU inference was tested directly through the native server API; a simulated vLLM serving contract is not a Metal benchmark. The target Mac, its Metal drivers, SMB password prompt and real library are separate acceptance checks. Start with one small known-compatible model and `./lab doctor`.
 
 Upstream: [llama.cpp HTTP server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) · [Ollama on macOS](https://docs.ollama.com/macos) · [MLX-LM](https://github.com/ml-explore/mlx-lm) · [vLLM-Metal install](https://docs.vllm.ai/projects/vllm-metal/en/stable/installation/) · [Hermes Desktop / Webapp](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/desktop.md) · [Hermes model providers](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/integrations/providers.md).

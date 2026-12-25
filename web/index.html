@@ -1,74 +1,83 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#eff3ef">
-<title>Model Studio · Ribbon AI Lab</title>
-<link rel="stylesheet" href="/studio.css">
-<script defer src="/studio.js"></script>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#edf3ed"><title>Runtime Studio · Ribbon AI Lab</title>
+<link rel="stylesheet" href="/studio.css"><script defer src="/studio.js"></script>
 </head>
 <body>
 <div class="shell">
-<aside id="conversationRail" class="sidebar" aria-label="Conversations">
-  <div class="brand"><span class="brand-mark" aria-hidden="true">R<span></span></span><div>Ribbon <b>AI Lab</b><small>LOCAL INTELLIGENCE</small></div></div>
-  <div class="rail-heading">WORKSPACE <span>01</span></div>
-  <a class="rail-current" href="#studio"><span aria-hidden="true">◈</span> Model Studio <span class="rail-notch"></span></a>
-  <button class="new-chat" id="newChat">＋ <span>New conversation</span></button>
-  <div class="rail-heading conversations-label">CONVERSATIONS <span id="sessionCount">0</span></div>
-  <nav id="sessions" aria-label="Saved conversations"><p class="subtle">Your chats will appear here.</p></nav>
-  <div class="local-card"><i></i><div><strong>Private by design</strong><span>Your models. Your machine.</span></div></div>
+<aside id="sidebar" class="sidebar" aria-label="Runtime navigation">
+  <div class="brand"><span class="brand-mark">R<span></span></span><div>Ribbon <b>AI Lab</b><small>LOCAL INTELLIGENCE</small></div></div>
+  <section class="work-nav">
+    <div class="rail-heading">RUNTIMES <span>02</span></div>
+    <button class="engine-nav active" data-engine="llama"><span class="nav-icon">◈</span><span>llama.cpp<small>Native · GGUF</small></span><i id="llamaDot" class="dot"></i></button>
+    <button class="engine-nav" data-engine="vllm"><span class="nav-icon">▦</span><span>vLLM Metal<small>Native · MLX / HF / GGUF</small></span><i id="vllmDot" class="dot"></i></button>
+  </section>
+  <section class="work-nav">
+    <div class="rail-heading">MANAGE</div>
+    <button class="view-nav active" data-view="settings"><span class="nav-icon">≛</span> Configuration</button>
+    <button class="view-nav" data-view="models"><span class="nav-icon">▤</span> Model library <span id="navCount" class="nav-count"></span></button>
+    <button class="view-nav" data-view="logs"><span class="nav-icon">▥</span> Process logs</button>
+  </section>
+  <div class="rail-bottom"><div class="local-card"><i></i><div><strong>Local workspace</strong><span>Loopback endpoints only</span></div></div><small id="rootPath">AI-Lab</small></div>
 </aside>
-<main id="studio" class="workspace">
+<main class="workspace">
   <header class="main-header">
-    <div><div class="breadcrumb">Workspace <span>/</span> Model Studio</div><h1>Model Studio<span class="title-period">.</span></h1></div>
-    <div class="header-actions"><button id="mobileChats" class="plain mobile-chat" aria-controls="conversationRail" aria-expanded="false" title="Conversations" aria-label="Conversations">☰</button><span id="engineBadge" class="status"><i></i><span>Offline</span></span><button id="mobileControls" class="plain mobile-control" aria-controls="settings" aria-expanded="false">Controls</button><button id="refresh" class="icon-btn" title="Refresh model library" aria-label="Refresh model library">↻</button></div>
+    <div class="header-title"><button id="mobileNav" class="icon-btn mobile-nav" title="Menu" aria-label="Open navigation" aria-expanded="false">☰</button><div><div class="breadcrumb">Workspace <span>/</span> Runtime Studio</div><h1 id="engineTitle">llama.cpp<span class="title-period">.</span></h1></div></div>
+    <div class="header-actions"><span id="engineBadge" class="status"><i></i><span>Connecting</span></span><button id="refresh" class="icon-btn" title="Refresh runtime" aria-label="Refresh runtime">↻</button></div>
   </header>
-  <div class="notices" aria-live="polite"><div id="notice" hidden></div></div>
-  <section class="chat-area" id="chatArea" aria-label="Chat messages" aria-live="polite">
-    <div id="emptyState" class="empty">
-      <div class="empty-orbit"><span></span><span></span><span></span><div><span>◈</span></div></div>
-      <div class="eyebrow">YOUR LOCAL WORKBENCH</div>
-      <h2>Make room<br>for good ideas<span class="title-period">.</span></h2>
-      <p id="emptyDesc">Load a model to start a private conversation. No data goes to a cloud service.</p>
-      <div class="starter"><button data-prompt="Explain the architecture of a minimal Rust web server.">⌘ <span>Explain a codebase</span> <b>↗</b></button><button data-prompt="Help me plan a local AI development environment.">✳ <span>Plan a project</span> <b>↗</b></button></div>
+  <div id="notice" hidden role="status"></div>
+  <div class="main-scroll" id="mainScroll">
+    <div class="runtime-hero">
+      <div class="hero-body"><div id="engineEyebrow" class="eyebrow">NATIVE INFERENCE · GGUF</div><h2 id="heroTitle">Configure your engine<span class="title-period">.</span></h2><p id="heroDescription">Manage your model, context window, memory, and runtime without leaving your workstation.</p><span id="heroModel" class="hero-model">No model loaded</span></div>
+      <div class="hero-art" aria-hidden="true"><span></span><span></span><div class="chip"><i></i><i></i><i></i><i></i><b id="heroGlyph">◈</b></div></div>
     </div>
-    <div id="messages" class="messages"></div>
-  </section>
-  <div class="compose-wrap">
-    <div id="metrics" class="metrics" aria-live="polite">No generation metrics yet.</div>
-    <form id="composer" class="composer">
-      <label class="sr-only" for="prompt">Message the model</label>
-      <textarea id="prompt" placeholder="Load a model to begin..." rows="2" disabled></textarea>
-      <div class="compose-bottom"><span class="compose-model" id="composeModel">No model selected</span><div><button id="stopChat" type="button" class="secondary" hidden>■ Stop</button><button id="send" type="submit" class="primary" disabled>Send <span aria-hidden="true">↑</span></button></div></div>
-    </form>
-    <div class="compose-hint">Enter to send · Shift + Enter for a new line</div>
+    <nav class="tabs" aria-label="Runtime views">
+      <button class="tab active" data-view="settings">Configuration</button>
+      <button class="tab" data-view="models">Model library <span id="tabCount">0</span></button>
+      <button class="tab" data-view="logs">Logs</button>
+    </nav>
+    <section id="settingsView" class="view">
+      <div class="view-heading"><div><h2>Server settings</h2><p>Changes stay in this lab. Save configuration or apply it on the next start.</p></div><span id="dirtyBadge" class="tag" hidden>Unsaved changes</span></div>
+      <div class="presets" id="presets" hidden><div><strong>Quick profiles</strong><span>Start with a tuned configuration.</span></div><div id="presetButtons" class="preset-buttons"></div></div>
+      <div class="settings-tools"><label class="search-label"><span>⌕</span><input id="settingsSearch" placeholder="Find any setting" type="search" aria-label="Find any setting"></label><button id="expandAdvanced" type="button" class="secondary">Show advanced</button><span id="settingsCount" class="subtle"></span></div><div id="settingsGroups" class="setting-grid"><div class="loading-block">Loading runtime settings…</div></div>
+    </section>
+    <section id="modelsView" class="view" hidden>
+      <div class="view-heading"><div><h2>Model library</h2><p id="modelDirectory">Scanning local model files…</p></div><button id="scanModels" class="secondary">↻ Rescan</button></div>
+      <div class="library-tools"><label class="search-label"><span>⌕</span><input id="modelSearch" type="search" placeholder="Filter models by name" aria-label="Filter models"></label><label><select id="modelFilter" aria-label="Filter compatibility"><option value="all">All models</option><option value="eligible">Loadable</option><option value="other">Unavailable</option></select></label></div>
+      <div id="modelRows" class="model-rows"></div>
+    </section>
+    <section id="logsView" class="view" hidden>
+      <div class="view-heading"><div><h2>Process logs</h2><p>Latest local runtime output. May contain model paths and diagnostic details.</p></div><div class="flex"><button id="copyLogs" class="secondary">Copy</button><button id="refreshLogs" class="secondary">↻ Refresh</button></div></div>
+      <div class="terminal"><header><span></span><span></span><span></span><code id="logTitle">llama-server.log</code></header><pre id="logText">No runtime logs yet.</pre></div>
+    </section>
   </div>
+  <footer class="action-bar"><div><strong id="actionTitle">Configuration synced</strong><small id="actionDetail">Stored under AI-Lab, independent of your shell profile.</small></div><div class="flex"><button id="revert" class="secondary" disabled>Revert</button><button id="save" class="secondary" disabled>Save settings</button><button id="start" class="primary" disabled>Start server <span>›</span></button></div></footer>
 </main>
-<aside id="settings" class="inspector" aria-label="Model settings">
-  <header class="inspect-header"><div><div class="eyebrow">RUNTIME</div><h2>Engine room</h2></div><span class="engine-icon" aria-hidden="true">▦</span></header>
+<aside class="inspector" aria-label="Runtime status">
+  <div class="inspect-header"><div><div class="eyebrow">LIVE MONITOR</div><h2>Engine room</h2></div><span class="engine-icon">▦</span></div>
+  <section class="setting-panel health-panel">
+    <div class="section-head"><h3>Server status</h3><span id="monitorBadge" class="count">Connecting</span></div>
+    <div id="monitorOrb" class="monitor-orb"><i></i><span>◈</span></div>
+    <h3 id="monitorStatus">Connecting…</h3><p id="monitorDetail">Waiting for local runtime.</p>
+    <div class="runtime-metrics" id="metrics"><div class="metric"><span>Process ID</span><strong>—</strong></div><div class="metric"><span>Uptime</span><strong>—</strong></div></div>
+    <button id="stop" class="secondary full" disabled>■ Stop server</button>
+  </section>
   <section class="setting-panel">
-    <div class="section-head"><h3>Model library</h3><span id="modelCount" class="count">0 GGUF</span></div>
-    <label for="model">Select model</label>
-    <select id="model"><option value="">No models found</option></select>
-    <p class="subtle selected-reason" id="selectedReason" hidden></p><p class="model-path" id="modelDir">Loading library...</p>
-    <div class="field"><label for="context">Context length</label><select id="context"><option value="2048">2,048 tokens</option><option value="4096">4,096 tokens</option><option selected value="8192">8,192 tokens</option><option value="16384">16,384 tokens</option><option value="32768">32,768 tokens</option><option value="65536">65,536 tokens</option><option value="131072">131,072 tokens</option></select></div>
-    <div class="engine-buttons"><button id="load" class="primary" disabled>Load model <span>↗</span></button><button id="unload" class="secondary" disabled>Unload</button></div>
-    <p id="engineDetail" class="engine-detail">Waiting for runtime status.</p>
-  </section>
-  <section class="setting-panel generation">
-    <div class="section-head"><h3>Generation</h3><span class="subtle">SAMPLING</span></div>
-    <div class="field"><label for="temp">Temperature <span id="tempValue">0.70</span></label><input id="temp" type="range" min="0" max="2" step=".05" value=".7"><div class="range-legend"><span>Focused</span><span>Creative</span></div></div>
-    <div class="field"><label for="maxTokens">Max output tokens</label><input id="maxTokens" type="number" min="1" max="32768" value="2048" step="1"></div>
-    <div class="field"><label for="systemPrompt">System instruction</label><textarea id="systemPrompt" placeholder="Optional instruction for this chat" rows="3"></textarea></div>
-  </section>
-  <section class="setting-panel endpoint-panel">
     <div class="section-head"><h3>API endpoint</h3><span class="subtle">LOCAL</span></div>
-    <div class="copy-field"><code id="endpoint">127.0.0.1:8080/v1</code><button id="copyEndpoint" title="Copy API endpoint" aria-label="Copy API endpoint">⎘</button></div>
-    <p class="subtle">OpenAI-compatible API</p>
+    <div class="copy-field"><code id="endpoint">Not available</code><button id="copyEndpoint" title="Copy API endpoint" aria-label="Copy API endpoint">⎘</button></div>
+    <p class="subtle" id="apiAlias">OpenAI-compatible API for your local tools.</p><div id="keyPanel" class="key-panel" hidden><button id="revealKey" class="secondary full">Reveal API key</button><div id="keyValue" class="copy-field" hidden><code id="apiKey"></code><button id="copyKey" title="Copy API key" aria-label="Copy API key">⎘</button></div></div>
   </section>
-  <details class="logs-panel"><summary>Runtime logs <span>⌄</span></summary><button id="logsRefresh" class="plain log-refresh">Refresh logs ↻</button><pre id="logs">No logs loaded.</pre></details>
-  <footer><span>●</span> LOCAL WORKSPACE <b> / </b> LLAMA.CPP</footer>
+  <section class="setting-panel memory-panel">
+    <div class="section-head"><h3>Model memory</h3><span class="subtle">ESTIMATE</span></div>
+    <div class="memory-value" id="modelMemory">—</div><div class="memory-track"><span id="memoryFill"></span></div>
+    <p id="memoryNote" class="subtle">File size only when available. Actual unified memory usage varies.</p>
+  </section>
+  <section class="setting-panel log-panel">
+    <div class="section-head"><h3>Latest log</h3><button class="text-link" data-view="logs">View all ›</button></div><pre id="logPreview">No log output yet.</pre>
+  </section>
+  <footer><span>●</span> LOCAL WORKSPACE <b> / </b> NATIVE INFERENCE</footer>
 </aside>
 </div>
 </body>

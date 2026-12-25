@@ -245,14 +245,19 @@ case "$kind" in
     # New semantic versions can contain only an official pointer to the
     # tested nightly binaries. Follow that verified asset rather than picking
     # an unrelated newer prerelease.
-    fetch_release ggml-org/llama.cpp latest "$dest/llama.stable.json"
-    if resolve_asset llama "$dest/llama.stable.json" >/dev/null 2>&1; then
-      release_asset ggml-org/llama.cpp llama
+    if [ "$mode" = install ]; then
+      # Official Apple Silicon build corresponding to the tested server CLI contract.
+      release_asset ggml-org/llama.cpp llama tags/b13708
     else
-      release_asset ggml-org/llama.cpp llama-pointer
-      nightly=$(tr -d '[:space:]' < "$REL_FILE")
-      [[ "$nightly" =~ ^b[0-9]+$ ]] || fail "Invalid llama.cpp stable nightly pointer"
-      release_asset ggml-org/llama.cpp llama "tags/$nightly"
+      fetch_release ggml-org/llama.cpp latest "$dest/llama.stable.json"
+      if resolve_asset llama "$dest/llama.stable.json" >/dev/null 2>&1; then
+        release_asset ggml-org/llama.cpp llama
+      else
+        release_asset ggml-org/llama.cpp llama-pointer
+        nightly=$(tr -d '[:space:]' < "$REL_FILE")
+        [[ "$nightly" =~ ^b[0-9]+$ ]] || fail "Invalid llama.cpp stable nightly pointer"
+        release_asset ggml-org/llama.cpp llama "tags/$nightly"
+      fi
     fi
     extract "$REL_FILE" "$dest/extracted"
     target=$(find_binary "$dest/extracted" llama-server)
@@ -284,7 +289,11 @@ case "$kind" in
     ;;
   vllm)
     venv 3.12
-    release_asset vllm-project/vllm-metal vllm-metal
+    if [ "$mode" = install ]; then
+      release_asset vllm-project/vllm-metal vllm-metal tags/v0.35.0
+    else
+      release_asset vllm-project/vllm-metal vllm-metal
+    fi
     plugin_wheel="$REL_FILE"; plugin_tag="$REL_TAG"
     pinurl="https://raw.githubusercontent.com/vllm-project/vllm-metal/$plugin_tag/.github/vllm-release-tag.commit"
     if /usr/bin/curl --proto '=https' --tlsv1.2 -fLsS "$pinurl" -o "$dest/core-pin.txt"; then

@@ -1,79 +1,139 @@
-"""Optional UI smoke: install Playwright into a developer test environment, then run
-python tests/browser_smoke.py. CHROMIUM_PATH may select an available browser.
-Real UI and HTTP runtime, deterministic mock inference; never loads a real model.
+"""Optional local Chromium test, real dashboard/backend + deterministic process fixture.
+Install Playwright in a separate developer env, then run python tests/browser_smoke.py.
+Set CHROMIUM_PATH for an alternate browser, STUDIO_SCREENSHOTS for output directory.
+No real model inference, network fetch or actual GPU measurement is involved.
 """
-import importlib.util,sys,tempfile,time,threading,socket,os
+import sys, tempfile, struct, threading, socket, os
 from pathlib import Path
-from playwright.sync_api import sync_playwright,expect
-src=Path(__file__).resolve().parents[1]
-shots=Path(os.environ.get("STUDIO_SCREENSHOTS", tempfile.mkdtemp(prefix="studio-browser-shots-")))
+from playwright.sync_api import sync_playwright, expect
+
+SRC=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(SRC))
+import studio
+
+def free():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1",0));return s.getsockname()[1]
+def gguf(p,arch="llama"):
+    key=b"general.architecture";val=arch.encode()
+    p.parent.mkdir(parents=True,exist_ok=True)
+    p.write_bytes(b"GGUF"+struct.pack("<IQQQ",3,1,1,len(key))+key+struct.pack("<IQ",8,len(val))+val)
+def runner(path):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text("#!"+sys.executable+"\n"+r"""
+import sys
+from http.server import HTTPServer,BaseHTTPRequestHandler
+class H(BaseHTTPRequestHandler):
+ def do_GET(self):
+  self.send_response(200);self.end_headers()
+  self.wfile.write(b"llamacpp:requests_processing 0\nllamacpp:prompt_tokens_total 0\n" if self.path=="/metrics" else b'{"status":"ok"}')
+HTTPServer(("127.0.0.1",int(sys.argv[sys.argv.index("--port")+1])),H).serve_forever()
+""")
+    path.chmod(0o700)
+
+shots=Path(os.environ.get("STUDIO_SCREENSHOTS",tempfile.mkdtemp(prefix="studio-browser-shots-")))
 shots.mkdir(parents=True,exist_ok=True)
-spec=importlib.util.spec_from_file_location("fixture",src/"tests/test_studio.py")
-fix=importlib.util.module_from_spec(spec);spec.loader.exec_module(fix)
-with tempfile.TemporaryDirectory(prefix="studio-demo-") as tmp:
-    app=fix.st.Studio(tmp,fix.free())
-    hp=fix.free()
-    srv=fix.st.ThreadingHTTPServer(("127.0.0.1",hp),fix.st.Handler)
-    srv.app=app
-    thread=threading.Thread(target=srv.serve_forever,daemon=True);thread.start()
-    # Real UI + control plane, deterministic tiny synthetic GGUF and executable fixture, no inference.
+with tempfile.TemporaryDirectory(prefix="studio-control-fixture-") as tmp:
+    app=studio.Studio(tmp,free(),free()); hp=free()
+    srv=studio.ThreadingHTTPServer(("127.0.0.1",hp),studio.Handler);srv.app=app
+    t=threading.Thread(target=srv.serve_forever,daemon=True);t.start()
     try:
       with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"),headless=True,args=["--no-sandbox"] if os.environ.get("STUDIO_CONTAINER_NO_SANDBOX")=="1" else [])
         p=b.new_page(viewport={"width":1440,"height":900})
-        err=[]
-        p.on("pageerror",lambda e:err.append(str(e)))
+        err=[];p.on("pageerror",lambda e:err.append(str(e)))
         p.goto(f"http://127.0.0.1:{hp}")
-        expect(p.locator("#modelDir")).to_contain_text("Models:")
-        p.wait_for_timeout(300)
-        p.screenshot(path=shots/"studio-empty.png")
-        fix.gguf(app.dir/"gguf"/"Demo chat fixture.gguf")
-        fix.gguf(app.dir/"gguf"/"Vision-only fixture.gguf","clip")
-        app.models(True)
-        bin=app.bin; bin.parent.mkdir()
-        bin.write_text("#!"+sys.executable+"\n"+'''
-import sys,json,time
-from http.server import HTTPServer,BaseHTTPRequestHandler
-class H(BaseHTTPRequestHandler):
- def do_GET(self):
-  self.send_response(200);self.end_headers();self.wfile.write(b'{"status":"ok"}')
- def do_POST(self):
-  payload=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-  self.send_response(200);self.send_header("Content-Type","text/event-stream");self.end_headers()
-  demo=["This is a deterministic ","browser integration fixture.\\n\\n","The chat stream, local session persistence and model controls are connected. Actual model quality, memory usage and GPU speed still need the Mac."] 
-  for chunk in demo:
-   self.wfile.write(("data: "+json.dumps({"choices":[{"delta":{"content":chunk}}]})+"\\n\\n").encode());self.wfile.flush();time.sleep(.1)
-  self.wfile.write(("data: "+json.dumps({"usage":{"completion_tokens":33}})+"\\n\\n").encode())
-  self.wfile.write(b"data: [DONE]\\n\\n")
-HTTPServer(("127.0.0.1",int(sys.argv[sys.argv.index("--port")+1])),H).serve_forever()
-''')
-        bin.chmod(0o700)
+        expect(p.locator("#settingsGroups")).to_contain_text("Context tokens",timeout=10000)
+        expect(p.locator("#start")).to_be_disabled()
+        expect(p.locator("#engineBadge")).to_contain_text("Not installed")
+        assert p.locator("#prompt").count()==0 and p.locator("#composer").count()==0
+        p.screenshot(path=shots/"runtime-empty-llama.png")
+        # Test a local model picker and explicitly incompatible metadata, then load fake process.
+        gguf(app.dir/"gguf"/"Fixture-Only.gguf")
+        gguf(app.dir/"gguf"/"Fixture-mmproj.gguf","clip")
+        runner(app.engines["llama"].bin)
+        mlx=app.dir/"library"/"Synthetic-Safetensors";mlx.mkdir(parents=True)
+        (mlx/"config.json").write_text('{"model_type":"qwen3"}')
+        (mlx/"model.safetensors").write_bytes(b"fixture")
+        app.engines["llama"].models(True)
         p.locator("#refresh").click()
-        p.wait_for_selector('option[value="gguf/Demo chat fixture.gguf"]',state="attached")
-        assert p.locator('option[value="gguf/Vision-only fixture.gguf"]').is_disabled()
-        p.locator("#model").select_option("gguf/Demo chat fixture.gguf")
-        p.locator("#load").click()
-        p.locator("#engineBadge.ready").wait_for()
-        p.locator("#prompt").fill("Run the Model Studio interface integration test.")
-        p.locator("#send").click()
-        expect(p.locator("#metrics")).to_contain_text("33 output tokens",timeout=15000)
-        expect(p.locator("#sessionCount")).to_have_text("1")
+        expect(p.locator("#field-model option[value='gguf/Fixture-Only.gguf']")).to_have_count(1)
+        expect(p.locator("#field-mmproj option[value='gguf/Fixture-mmproj.gguf']")).to_have_count(1)
+        p.locator("#field-model").select_option("gguf/Fixture-Only.gguf")
+        p.locator("#field-ctx_size").fill("4096")
+        expect(p.locator("#dirtyBadge")).to_be_visible()
+        p.locator("#save").click()
+        expect(p.locator("#actionTitle")).to_have_text("Configuration synced")
+        p.locator("#start").click()
+        expect(p.locator("#engineBadge")).to_have_text("Ready",timeout=12000)
+        expect(p.locator("#metrics")).to_contain_text("4096")
+        p.locator("#field-ctx_size").fill("8192")
+        p.locator("#save").click()
+        expect(p.locator("#actionTitle")).to_have_text("Restart required")
+        expect(p.locator("#start")).to_be_disabled()
+        p.screenshot(path=shots/"runtime-fixture-llama.png")
+        p.locator("#stop").click()
+        expect(p.locator("#engineBadge")).to_have_text("Offline",timeout=12000)
+        p.locator("#start").click()
+        try: expect(p.locator("#engineBadge")).to_have_text("Ready",timeout=12000)
+        except AssertionError:
+            print("Restart notice:",p.locator("#notice").inner_text(),flush=True);raise
+        expect(p.locator("#metrics")).to_contain_text("8192")
+        p.locator("#stop").click()
+        expect(p.locator("#engineBadge")).to_have_text("Offline",timeout=12000)
+        p.locator(".tab[data-view='models']").click()
+        expect(p.locator("#modelRows")).to_contain_text("Fixture-Only.gguf")
+        expect(p.locator("#modelRows")).to_contain_text("Unavailable")
+        p.locator(".tab[data-view='logs']").click()
+        expect(p.locator("#logText")).to_contain_text("GET /health")
+        # HF/local model settings, profile and API key reveal, no external requests.
+        p.locator("[data-engine='vllm']").click()
+        expect(p.locator("#engineTitle")).to_contain_text("vLLM Metal")
+        p.locator(".tab[data-view='settings']").click()
+        expect(p.locator("#field-source")).to_have_value("local")
+        expect(p.locator("#field-model option[value='library/Synthetic-Safetensors']")).to_have_count(1)
+        expect(p.locator("#field-model option[value='gguf/Fixture-Only.gguf']")).to_have_count(0)
+        expect(p.locator("#field-tokenizer")).to_be_hidden()
+        p.locator("#field-source").select_option("gguf")
+        expect(p.locator("#field-model option[value='gguf/Fixture-Only.gguf']")).to_have_count(1)
+        expect(p.locator("#field-model option[value='library/Synthetic-Safetensors']")).to_have_count(0)
+        expect(p.locator("#field-tokenizer")).to_be_visible()
+        p.locator("#field-source").select_option("hf")
+        expect(p.locator("#field-tokenizer")).to_be_hidden()
+        expect(p.locator("#field-model")).to_have_attribute("type","text")
+        p.locator("#field-model").fill("mlx-community/synthetic-test")
+        p.locator("#save").click()
+        expect(p.locator("#actionTitle")).to_have_text("Configuration synced")
+        p.reload()
+        expect(p.locator("#field-ctx_size")).to_have_value("8192")
+        p.locator("[data-engine='vllm']").click()
+        expect(p.locator("#field-model")).to_have_value("mlx-community/synthetic-test")
+        p.locator("#revealKey").click()
+        expect(p.locator("#apiKey")).to_be_visible()
+        p.locator("#revealKey").click()
+        expect(p.locator("#apiKey")).to_be_hidden()
+        p.screenshot(path=shots/"runtime-vllm.png")
+        p.locator("#field-source").select_option("hf_gguf")
+        expect(p.locator("#field-model")).to_have_attribute("type","text")
+        expect(p.locator("#field-tokenizer")).to_be_visible()
+        p.locator("#field-model").fill("example/model-GGUF:Q4_K_M")
+        p.locator("#field-tokenizer").fill("example/model")
+        p.locator("#save").click()
+        expect(p.locator("#actionTitle")).to_have_text("Configuration synced")
+        p.set_viewport_size({"width":1440,"height":1100})
+        expect(p.locator("#notice")).to_be_hidden(timeout=6500)
+        p.locator("#mainScroll").evaluate("(el)=>el.scrollTop=0")
         p.wait_for_timeout(300)
-        assert "deterministic" in p.locator("#messages").inner_text()
-        p.screenshot(path=shots/"studio-fixture.png")
-        p.reload();expect(p.locator("#messages")).to_contain_text("deterministic",timeout=10000)
-        p.locator("#newChat").click();assert p.locator("#emptyState").is_visible()
+        p.screenshot(path=shots/"runtime-vllm-gguf.png")
         p.set_viewport_size({"width":390,"height":844})
-        p.locator("#mobileChats").click();assert p.locator("#conversationRail").is_visible()
-        p.locator("#sessions .session").first.click();expect(p.locator("#messages")).to_contain_text("deterministic",timeout=10000)
-        p.screenshot(path=shots/"studio-mobile.png")
-        p.locator("#mobileControls").click();assert p.locator("#settings").is_visible()
-        p.locator("#unload").click();expect(p.locator("#engineBadge")).to_contain_text("Offline",timeout=10000)
-        assert p.locator("#prompt").is_disabled()
+        p.locator("#mobileNav").click();expect(p.locator("#sidebar")).to_be_visible()
+        p.locator("[data-engine='llama']").click()
+        expect(p.locator("#engineTitle")).to_have_text("llama.cpp.")
         assert p.evaluate("document.documentElement.scrollWidth===innerWidth")
-        assert not err, err
-        print("Screenshots:",shots)
-        print("Browser QA passed: empty, eligibility, load, streaming, 33 tokens (fixture), saved reload, new chat, mobile session/settings, unload, no overflow/page errors.")
+        p.screenshot(path=shots/"runtime-mobile.png")
+        assert not err,err
+        print("Browser QA passed: no chat; dual config, GGUF sidecar picker, real process fixture, restart, metrics, logs, HF input, conditional GGUF/tokenizer, key reveal, reload, mobile")
         b.close()
     finally:
-        app.unload();srv.shutdown();srv.server_close();thread.join()
+      app.unload();srv.shutdown();srv.server_close();t.join()
+print("Screenshots:",shots)

@@ -1,16 +1,20 @@
 # What was actually tested
 
-## Local Studio and inference
+## Runtime Studio and inference
 
-An official Linux x86-64 CPU build of llama.cpp (b13708, commit `237d04487`) ran a real GGUF through this checkout's Python HTTP backend. The fixture was the llama.cpp project's small CI model, `ggml-org-dev/stories15M/stories15M-q4_0.gguf` (19,077,344 bytes); the tested artifacts were hash-checked and **are not bundled**. The backend discovered the architecture despite a 32,000-entry tokenizer preceding it, loaded the model, observed healthy status, streamed 32 generated tokens with a completion marker and engine-supplied timing data, saved and retrieved the conversation, and unloaded the engine. This tests the serving path; the tiny base model is not a useful coding model.
+The final dashboard is **configuration only**, with separate llama.cpp and vLLM Metal engines. It has no chat pane, history store or chat relay. External clients communicate directly with a loaded engine.
 
-The real public entry point `./install.sh --studio-only` → `./lab start` → `/api/state` → `./lab stop` was exercised on Linux. Starting twice reused the supervisor; stopping twice left the port free. Unit and integration tests also cover storage ownership, input bounds, CSRF/Host checks, conversation persistence, rejection of obvious auxiliary models, split model validation, release selection and resumable local copy with conflicts/unsafe paths rejected.
+An official Linux x86-64 CPU build of llama.cpp (b13708, commit `237d04487`) ran the upstream CI GGUF `ggml-org-dev/stories15M/stories15M-q4_0.gguf` (19,077,344 bytes). The tested artifacts were hash-checked and **are not bundled**. The dashboard discovered the model despite a 32,000-entry tokenizer preceding architecture metadata, applied the validated native flags and observed Ready. An authenticated API request to the **native** /v1 endpoint streamed genuine generated tokens (64 in the browser-assisted QA fixture), and unauthenticated /v1/models was rejected with HTTP 401. Actual process RSS, prompt/generation token counters and speed were visible; immediate same-port restart succeeded. This tests the serving path; the small base model is not a useful coding model or a Metal benchmark.
 
-The running browser UI was also exercised in headless Chromium. A second **real** model run streamed 64 output tokens into the visible chat, displayed measured usage/timings, reopened the saved session after reload and unloaded the engine without a page error. The timings shown in this screenshot are for the tiny CPU test fixture only.
+![Actual running llama.cpp dashboard on the small CPU fixture](model-studio.webp)
 
-![Real localhost Studio session with the small CPU fixture](live-chat.webp)
+A distinct vLLM-Metal executable fixture exercised the validated command line, local Safetensors catalog, isolated state, key authentication configuration, health, metrics, log tail, separate endpoint and stop/restart behavior. Additional GGUF fixtures validated supported tensor-qtype/architecture checks, rejected shards and sidecars, and required a matching tokenizer. It does not run native vLLM-Metal or produce real inference. All figures shown in the fixture are explicitly test values.
 
-An additional deterministic browser fixture checked unavailable GGUFs, both desktop and mobile layouts (390×844), conversation selection, generation controls and empty/offline states. The browser test is optional and not a runtime dependency.
+![Active vLLM dashboard controlled by a deterministic contract fixture, not real Metal inference](vllm-contract.webp)
+
+![Final experimental GGUF configuration view using synthetic example model references, uninstalled test environment](vllm-studio.webp)
+
+The real public entry point `./install.sh --studio-only` → `./lab start` → `/api/state` → `./lab stop` was exercised on Linux, including duplicate start, immediate restart and duplicate stop. Both engine states and loopback ports were checked. All 57 portable automated tests passed, and the optional browser smoke covered desktop/390px mobile rendering, model selection, advanced settings, save/revert, restart-required, immediate same-port restart, key reveal/hide and process logs. The portable suite covers installer version/asset resolution, ownership and safe retirement, SMB transfer logic with local test files, settings and path bounds, CSRF/Host checks, no-chat API enforcement, GGUF shards and sidecars, port collision avoidance, generated key privacy and serving process ownership.
 
 ## Not tested on hardware
 
