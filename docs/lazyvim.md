@@ -7,7 +7,7 @@ The complete `./install.sh` includes your separate personal editor. For the edit
 ~/.local/bin/nvim
 ```
 
-No AI install, Homebrew, shell-profile changes or admin rights are required for the standalone path. Install Apple’s Command Line Tools once (`xcode-select --install`). Use an ordinary native arm64 terminal with GitHub access to both private repositories. The installer uses SSH when this lab clone’s Git remote is SSH; otherwise it uses standard HTTPS Git credentials. It never asks for or stores your token or copies your existing credentials. The full setup also accepts `--no-lazyvim`.
+No AI install, Homebrew, shell-profile changes or admin rights are required for the standalone path. Install Apple’s Command Line Tools once (`xcode-select --install`). Use an ordinary native arm64 terminal. After obtaining this private AI Lab checkout, the installer downloads Juri’s public editor repository anonymously over HTTPS, regardless of how you cloned AI Lab. It requires no second GitHub sign-in, SSH key or token and will not attempt an authentication prompt for that repository. The full setup also accepts `--no-lazyvim`.
 
 ## What gets installed
 
@@ -30,4 +30,4 @@ python3 -m venv "${XDG_DATA_HOME:-$HOME/.local/share}/nvim/jupyter-venv"
 
 Python packages, notebook kernels, language SDKs, lazygit, terminal fonts and cloud AI credentials are optional and not preinstalled. A missing programming-language runtime can limit that language’s plugin. The Juri AI keymap invokes your own `juri` or `codex` CLI; it does not install or sign in to either. See `JURI_KEYBINDS.md` in the cloned profile for the existing mappings.
 
-The picker, installer flow, no-overwrite guards, URL selection, and Linux-to-macOS config adaptations are covered by fixtures. Native plugin builds, macOS signing behavior and Metal/editor integration still require your actual Mac.
+The picker, installer flow, no-overwrite guards, anonymous HTTPS download, and Linux-to-macOS config adaptations are covered by tests. Native plugin builds, macOS signing behavior and Metal/editor integration still require your actual Mac.

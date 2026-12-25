@@ -60,19 +60,49 @@ class Profile(unittest.TestCase):
         with self.assertRaisesRegex(OSError,"link changed"): nv.adapt(self.home)
         self.assertEqual(outside.read_text(),"user file")
 
-    def test_clone_uses_matching_transport_and_pinned_revision(self):
+    def test_clone_uses_anonymous_https_and_pinned_revision(self):
         def fake(cmd,**kwargs):
             if "checkout" in cmd:
                 for file in ("init.lua","lazy-lock.json","lua/config/lazy.lua","lua/juri/init.lua"):
                     dest=stage/file; dest.parent.mkdir(parents=True,exist_ok=True); dest.write_text("")
                 (stage/".git").mkdir()
-        for i,origin in enumerate(("https://github.com/0x440-1me/mac-ai-lab", "git@github.com:0x440-1me/mac-ai-lab.git")):
+        for i, origin in enumerate(("https://github.com/0x440-1me/mac-ai-lab", "git@github.com:0x440-1me/mac-ai-lab.git")):
             stage=self.home/str(i)
-            with mock.patch.object(nv.subprocess,"check_output",return_value=origin), mock.patch.object(nv,"run",side_effect=fake) as run, mock.patch.object(nv,"adapt"):
+            inherited={"GH_TOKEN":"test-placeholder","GITHUB_TOKEN":"test-placeholder",
+                       "GIT_ASKPASS":"/inherited/helper", "GIT_CONFIG_GLOBAL":"/inherited/config",
+                       "GIT_CONFIG_COUNT":"1", "GIT_CONFIG_KEY_0":"url.ssh://git@github.com/.insteadOf",
+                       "GIT_CONFIG_VALUE_0":"https://github.com/", "GIT_DIR":"/unrelated/repo",
+                       "SSH_ASKPASS":"/inherited/ssh-helper"}
+            with mock.patch.dict(nv.os.environ,inherited), \
+                    mock.patch.object(nv.subprocess,"check_output",return_value=origin) as origin_lookup, \
+                    mock.patch.object(nv,"run",side_effect=fake) as run, mock.patch.object(nv,"adapt"):
                 nv.clone_profile(stage)
                 cmds=[args.args[0] for args in run.call_args_list]; url=cmds[0][-2]
-                self.assertIn(nv.REPO_NAME,url); self.assertTrue(url.startswith("https://" if i==0 else "git@github.com:"))
+                origin_lookup.assert_not_called()
+                self.assertEqual(url,"https://github.com/"+nv.REPO_NAME+".git")
+                self.assertEqual(run.call_args_list[0].kwargs["cwd"],stage.parent)
+                self.assertIn("credential.helper=",cmds[0])
+                for call in run.call_args_list:
+                    env = call.kwargs["env"]
+                    self.assertEqual(env["GIT_CONFIG_GLOBAL"],os.devnull)
+                    self.assertEqual(env["GIT_CONFIG_NOSYSTEM"],"1")
+                    self.assertEqual(env["GIT_TERMINAL_PROMPT"],"0")
+                    self.assertEqual(env["GIT_ASKPASS"],"/usr/bin/false")
+                    for key in ("GH_TOKEN","GITHUB_TOKEN","GIT_CONFIG_COUNT","GIT_CONFIG_KEY_0",
+                                "GIT_CONFIG_VALUE_0","GIT_DIR","SSH_ASKPASS"):
+                        self.assertNotIn(key,env)
+                self.assertIn("merge-base",cmds[1])
+                self.assertIn(nv.REV,cmds[1])
                 self.assertIn(nv.REV,cmds[2]); self.assertEqual((stage/".git/juri-lab-profile").read_text().strip(),nv.REV)
+
+    def test_public_clone_failure_does_not_fall_back_to_credentials(self):
+        stage=self.home/"failed"
+        with mock.patch.object(nv,"run",side_effect=subprocess.CalledProcessError(128,["git"])) as run, \
+                mock.patch.object(nv,"adapt") as adapt, self.assertRaisesRegex(OSError,"Anonymous HTTPS"):
+            nv.clone_profile(stage)
+        self.assertEqual(run.call_count,1)
+        adapt.assert_not_called()
+        self.assertFalse(stage.exists())
 
     def test_checksum_failure_does_not_publish(self):
         def bad(cmd,**kwargs):

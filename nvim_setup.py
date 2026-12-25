@@ -15,7 +15,6 @@ REPO_NAME = "0x440-1me/juri-nvim-setup"
 REV = "c8e023f2dcbe340796c4aa181cfe9a1504b7c761"
 THEME_LINK = "../../../../.local/state/omarchy/current/theme/neovim.lua"
 TOKEN = "juri-editor-macos-arm64-v1"
-APP = Path(__file__).resolve().parent
 # SHA-256 from the official releases. Nothing below runs before the hash matches.
 ARTIFACTS = (
     ("nvim", "https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-macos-arm64.tar.gz", "e7370c530d093f0e3091fb49a0251f541bfa2dcadc09f39acc78521e0f011c47", "nvim-macos-arm64/bin/nvim"),
@@ -89,17 +88,24 @@ def adapt(config):
     palette.write_text(body.replace(old,'  if vim.fn.filereadable(file) ~= 1 then return colors end\n'+old))
 
 def clone_profile(staged):
+    # The editor source is public. Do not inherit the private AI Lab checkout's
+    # transport, URL rewrites, credential helpers, injected Git config or tokens.
+    # Limit this clean environment to the three staging-repo commands.
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("GIT_") and key not in ("GH_TOKEN", "GITHUB_TOKEN", "SSH_ASKPASS")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/usr/bin/false")
+    url = "https://github.com/"+REPO_NAME+".git"
+    git = ["/usr/bin/git", "-c", "credential.helper="]
     try:
-        origin = subprocess.check_output(["/usr/bin/git","-C",str(APP),"remote","get-url","origin"], text=True,stderr=subprocess.DEVNULL).strip()
-    except subprocess.CalledProcessError:
-        origin = ""
-    url = ("git@github.com:"+REPO_NAME+".git" if origin.startswith(("git@github.com:", "ssh://git@github.com/"))
-           else "https://github.com/"+REPO_NAME+".git")
-    run(["/usr/bin/git","clone","--no-recurse-submodules","--no-checkout","--single-branch","--branch","main",url,staged])
-    run(["/usr/bin/git","-C",staged,"merge-base","--is-ancestor",REV,"origin/main"])
-    run(["/usr/bin/git","-C",staged,"checkout","-B","main",REV])
+        run(git+["clone","--no-recurse-submodules","--no-checkout","--single-branch","--branch","main",url,staged],
+            env=env, cwd=staged.parent)
+    except subprocess.CalledProcessError as exc:
+        raise OSError("Anonymous HTTPS download of Juri's public Neovim config failed; check network access to github.com and retry.") from exc
+    run(git+["-C",staged,"merge-base","--is-ancestor",REV,"origin/main"], env=env)
+    run(git+["-C",staged,"checkout","-B","main",REV], env=env)
     for f in ("init.lua","lazy-lock.json","lua/config/lazy.lua","lua/juri/init.lua"):
-        if not (staged/f).is_file() or (staged/f).is_symlink(): raise OSError("Incomplete private config: "+f)
+        if not (staged/f).is_file() or (staged/f).is_symlink(): raise OSError("Incomplete pinned editor config: "+f)
     adapt(staged)
     (staged/".git/juri-lab-profile").write_text(REV+"\n")
 
