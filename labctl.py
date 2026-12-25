@@ -22,10 +22,10 @@ MARKER = ROOT / ".ai-lab-owned.json"
 DIRECTORIES = (
     "home", "bin", "envs", "tools", "python", "cache", "config", "data",
     "state", "tmp", "packages", "engines", "logs", "run", "studio",
-    "models", "models/gguf", "models/library", "models/huggingface", "models/ollama",
+    "models", "models/gguf", "models/library", "models/huggingface",
     "data/hermes", "data/hermes-desktop",
 )
-ENGINES = ("llama", "ollama", "mlx", "vllm", "hermes", "hermes-desktop")
+ENGINES = ("llama", "mlx", "vllm", "hermes", "hermes-desktop")
 STUDIO_URL = "http://127.0.0.1:8787/"
 LLAMA_PORT = 8080
 VLLM_PORT = 8082
@@ -413,7 +413,7 @@ def status():
         if info.get("detail"):
             print("  detail:", info["detail"])
     print("Hermes default provider: http://127.0.0.1:8080/v1 (configured separately; not changed by dashboard)")
-    for name, executable in (("llama", "llama-server"), ("ollama", "ollama"), ("mlx", "mlx_lm.server"), ("vllm", "vllm"), ("hermes", "hermes"), ("hermes-desktop", "hermes-desktop")):
+    for name, executable in (("llama", "llama-server"), ("mlx", "mlx_lm.server"), ("vllm", "vllm"), ("hermes", "hermes"), ("hermes-desktop", "hermes-desktop")):
         path = ROOT / "bin" / executable
         print(f"{name:8} {'installed' if path.is_file() and os.access(path, os.X_OK) else 'not installed'}")
 
@@ -484,7 +484,7 @@ def uninstall(exact):
     ensure_hermes_stopped()
     # Fail closed while known runtime endpoints are in use; they may belong to
     # an untracked lab service or an unrelated service. Never kill them.
-    occupied = [port for port in (8000, 8080, 8081, 8082, 8787, 9120, 11434) if not port_free(port)]
+    occupied = [port for port in (8000, 8080, 8081, 8082, 8787, 9120) if not port_free(port)]
     if occupied:
         fail("Known runtime ports in use (" + ", ".join(map(str, occupied)) + "); stop your lab services first (including ./lab hermes-ui stop). Nothing was changed.")
     lock = file_lock("operation.lock", nonblocking=True)

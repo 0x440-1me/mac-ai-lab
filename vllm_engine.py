@@ -178,7 +178,7 @@ class VLLMEngine:
                 if not isinstance(v,bool): raise ValueError("Invalid "+f["label"])
             elif t=="text":
                 if not isinstance(v,str) or len(v)>1024 or any(ord(c)<32 or ord(c)==127 for c in v): raise ValueError("Invalid "+f["label"])
-        if result["port"] in (8080,8081,8787,9120,11434): raise ValueError("Port reserved by another AI Lab service")
+        if result["port"] in (8080,8081,8787,9120): raise ValueError("Port reserved by another AI Lab service")
         if not ALIAS_RE.fullmatch(result["served_model_name"]): raise ValueError("Invalid API model alias")
         model=result["model"]
         if model:

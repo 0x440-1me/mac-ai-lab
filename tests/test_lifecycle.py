@@ -96,6 +96,24 @@ class LifecycleTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(1)
+    def test_removed_engine_not_installed_and_legacy_files_preserved(self):
+        self.assertEqual(labctl.ENGINES, ("llama", "mlx", "vllm", "hermes", "hermes-desktop"))
+        self.assertNotEqual(self.cli("install.sh", "ollama").returncode, 0)
+        self.assertFalse(self.root.exists())
+        self.initialize()
+        legacy = self.root / "models" / "ollama"
+        self.assertFalse(legacy.exists())
+        legacy.mkdir()
+        saved = legacy / "existing-model"
+        saved.write_text("preserve me")
+        self.initialize()
+        self.assertEqual(saved.read_text(), "preserve me")
+        result = self.cli("lab", "status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("ollama", result.stdout)
+        self.assertNotEqual(self.cli("lab", "update", "ollama").returncode, 0)
+        self.assertNotEqual(self.cli("lab", "rollback", "ollama").returncode, 0)
+        self.assertEqual(saved.read_text(), "preserve me")
     def test_unknown_engine(self):
         proc = self.cli("install.sh", "misspelled")
         self.assertNotEqual(proc.returncode, 0)

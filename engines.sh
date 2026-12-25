@@ -42,13 +42,6 @@ def rank(n):
         return 100 if n == "nightly-tag.txt" else 0
     elif kind == "uv":
         return 100 if n == "uv-aarch64-apple-darwin.tar.gz" else 0
-    elif kind == "ollama":
-        if n in ("ollama-darwin.tgz","ollama-darwin.tar.gz","ollama-darwin-arm64.tar.gz","ollama-darwin-arm64.tgz","ollama-macos-arm64.tar.gz"):
-            return 100 if "arm64" in n else 95
-        if n in ("ollama-darwin.zip", "ollama-macos.zip", "ollama-darwin-arm64.zip"):
-            return 90
-        if n in ("ollama.dmg", "ollama-darwin.dmg", "ollama-darwin-arm64.dmg"):
-            return 80
     elif kind == "vllm-metal":
         return 100 if re.fullmatch(r"vllm_metal-[^/]+-cp312-cp312-macosx_[^/]+_arm64\.whl", n) else 0
     elif kind == "vllm-core":
@@ -83,11 +76,10 @@ if [ "${1:-}" = --resolve-asset ]; then
 fi
 mode=install
 case "${1:-}" in --update|--rollback) mode="${1#--}"; shift ;; esac
-[ "$#" -eq 1 ] || fail "usage: engines.sh [--update|--rollback] llama|ollama|mlx|vllm|hermes|hermes-desktop"
+[ "$#" -eq 1 ] || fail "usage: engines.sh [--update|--rollback] llama|mlx|vllm|hermes|hermes-desktop"
 kind="$1"
 case "$kind" in
   llama|llama.cpp) kind=llama; entry=llama-server ;;
-  ollama) entry=ollama ;;
   mlx|mlx-lm) kind=mlx; entry=mlx_lm.server ;;
   vllm|vllm-metal) kind=vllm; entry=vllm ;;
   hermes) entry=hermes ;;
@@ -111,7 +103,6 @@ export PIP_CACHE_DIR="$ROOT/cache/pip" PIP_CONFIG_FILE=/dev/null PYTHONNOUSERSIT
 export HF_HOME="$ROOT/models/huggingface" HF_HUB_CACHE="$ROOT/models/huggingface/hub" TORCH_HOME="$ROOT/cache/torch" HERMES_HOME="$ROOT/data/hermes"
 export HERMES_RUNTIME_DIR="$HERMES_HOME/tools" HERMES_CONFIG_PATH="$HERMES_HOME/config.yaml"
 export npm_config_cache="$ROOT/cache/npm" PNPM_HOME="$ROOT/tools/pnpm" CI=1
-export OLLAMA_MODELS="$ROOT/models/ollama" OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1
 export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 # Keep inherited Python/uv environment and alternate indexes away from install subprocess.
 unset VIRTUAL_ENV PYTHONPATH PYTHONHOME UV_PROJECT_ENVIRONMENT UV_INDEX_URL UV_EXTRA_INDEX_URL UV_DEFAULT_INDEX UV_INDEX PIP_INDEX_URL PIP_EXTRA_INDEX_URL
@@ -262,23 +253,6 @@ case "$kind" in
     extract "$REL_FILE" "$dest/extracted"
     target=$(find_binary "$dest/extracted" llama-server)
     "$target" --version >> "$receipt" 2>&1
-    ;;
-  ollama)
-    release_asset ollama/ollama ollama
-    case "$REL_FILE" in
-      *.dmg)
-        mounted="$dest/mount"; mkdir "$mounted"
-        /usr/bin/hdiutil attach -readonly -nobrowse -mountpoint "$mounted" "$REL_FILE"
-        [ -d "$mounted/Ollama.app" ] || fail "DMG does not contain Ollama.app"
-        /usr/bin/ditto "$mounted/Ollama.app" "$dest/Ollama.app"
-        /usr/bin/hdiutil detach "$mounted"; mounted=
-        target="$dest/Ollama.app/Contents/Resources/ollama"
-        ;;
-      *) extract "$REL_FILE" "$dest/extracted"; target=$(find_binary "$dest/extracted" ollama) ;;
-    esac
-    [ -x "$target" ] || fail "Ollama CLI not executable"
-    # Keep resources next to binary, never launch GUI; CLI help makes no external requests.
-    "$target" --help >> "$receipt"
     ;;
   mlx)
     venv 3.12

@@ -217,7 +217,7 @@ class LlamaEngine:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}",v["alias"]):raise ValueError("Model alias: use 1–128 letters, numbers, dot, underscore or hyphen")
         for k in ("gpu_layers","draft_gpu_layers"):
             if not re.fullmatch(r"auto|all|[0-9]{1,4}",v[k]):raise ValueError("GPU layers must be auto, all, or a nonnegative count")
-        if v["port"] in (8787,9120,11434,8081):raise ValueError("Choose a port not reserved for Studio, Hermes, Ollama or MLX-LM")
+        if v["port"] in (8787,9120,8081):raise ValueError("Choose a port not reserved for Studio, Hermes or MLX-LM")
         if v["ctx_size"] not in (0,) and v["ctx_size"]<512:raise ValueError("Context must be 0 or at least 512 tokens")
         if v["ctx_size"] and v["ctx_size"]//v["parallel"]<512:raise ValueError("Allow at least 512 context tokens per slot")
         if v["ubatch_size"]>v["batch_size"]:raise ValueError("Physical microbatch cannot exceed logical batch")

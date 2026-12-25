@@ -15,7 +15,7 @@ cd mac-ai-lab
 open http://127.0.0.1:8787
 ```
 
-The full install sets up llama.cpp, Ollama CLI, MLX-LM, native vLLM-Metal and Nous Hermes with **its native macOS Desktop app and official browser workspace**. Setup asks whether to copy your server model library. Answer `y` while on your home network and enter the **SMB password in macOS Terminal**. Input is hidden; don't put it in the command or this repo. No weights are downloaded from the internet unless you explicitly choose an upstream engine action that fetches one.
+The full install sets up llama.cpp, MLX-LM, native vLLM-Metal and Nous Hermes with **its native macOS Desktop app and official browser workspace**. Setup asks whether to copy your server model library. Answer `y` while on your home network and enter the **SMB password in macOS Terminal**. Input is hidden; don't put it in the command or this repo. No weights are downloaded from the internet unless you explicitly choose an upstream engine action that fetches one.
 
 Use the lab's default at `~/AI-Lab` or set a different, **empty** folder outside the checkout before running any command:
 
@@ -74,12 +74,11 @@ All installed CLIs run with the lab home and isolated caches via **`./lab run`**
 | Engine | Example | Models |
 | --- | --- | --- |
 | llama.cpp | Load a model from Studio | GGUF (including complete supported split sets) |
-| Ollama | `./lab run ollama serve`; another tab: `./lab run ollama list` | Ollama's managed catalog. Use an Ollama Modelfile whose FROM refers to a compatible local GGUF, then `ollama create` inside the lab. |
 | MLX-LM | `./lab run mlx_lm.server --model "/absolute/path/to/local-mlx-model" --host 127.0.0.1 --port 8081` | Supported MLX directory with tokenizer/config, not a random GGUF |
 | vLLM-Metal | Load from Studio, or `./lab run vllm serve "/absolute/path/to/supported-model" --host 127.0.0.1 --port 8082` | Matched vLLM + Metal plugin; backend/model/quantization support differs from CUDA vLLM |
 | Hermes | `./lab hermes-ui` or `./lab run hermes` | Agent client using one of the local inference endpoints |
 
-The lab does not install optional LM Studio, system-wide Python, an Ollama login daemon, or an HTTP tunnel. CLI servers started in foreground can be stopped with Ctrl+C.
+The lab does not install or manage Ollama, optional LM Studio, system-wide Python or an HTTP tunnel. Any previously installed software and model data are left untouched; archive import still preserves every source file. CLI servers started in foreground can be stopped with Ctrl+C.
 
 ## Maintain and remove
 
@@ -107,4 +106,4 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 
 [Read the actual smoke-test results](docs/verification.md) and the [Mac first-boot checklist](tests/mac-acceptance.md). The portable test suite exercises Studio APIs, validated launch settings, process ownership, GPU-independent serving contracts, model discovery/shards, and archive import safety. Real small-model CPU inference was tested directly through the native server API; a simulated vLLM serving contract is not a Metal benchmark. The target Mac, its Metal drivers, SMB password prompt and real library are separate acceptance checks. Start with one small known-compatible model and `./lab doctor`.
 
-Upstream: [llama.cpp HTTP server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) · [Ollama on macOS](https://docs.ollama.com/macos) · [MLX-LM](https://github.com/ml-explore/mlx-lm) · [vLLM-Metal install](https://docs.vllm.ai/projects/vllm-metal/en/stable/installation/) · [Hermes Desktop / Webapp](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/desktop.md) · [Hermes model providers](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/integrations/providers.md).
+Upstream: [llama.cpp HTTP server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) · [MLX-LM](https://github.com/ml-explore/mlx-lm) · [vLLM-Metal install](https://docs.vllm.ai/projects/vllm-metal/en/stable/installation/) · [Hermes Desktop / Webapp](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/desktop.md) · [Hermes model providers](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/integrations/providers.md).

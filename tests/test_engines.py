@@ -27,10 +27,10 @@ class ReleaseResolver(unittest.TestCase):
         result=self.resolve("uv","0.14.0",[asset("uv-x86_64-apple-darwin.tar.gz"),asset("uv-aarch64-apple-darwin.tar.gz")])
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(result.stdout.splitlines()[1],"uv-aarch64-apple-darwin.tar.gz")
-    def test_ollama_cli_preferred(self):
+    def test_removed_engine_asset_rejected(self):
         result=self.resolve("ollama","v0.40.26",[asset("ollama-darwin.tgz"),asset("Ollama.dmg"),asset("Ollama-darwin.zip")])
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(result.stdout.splitlines()[1],"ollama-darwin.tgz")
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("No unique compatible Apple Silicon release asset", result.stderr)
     def test_vllm_matching_py(self):
         result=self.resolve("vllm-metal","v0.35.0",[asset("vllm_metal-0.35.0-cp313-cp313-macosx_15_0_arm64.whl"),asset("vllm_metal-0.35.0-cp312-cp312-macosx_15_0_arm64.whl")])
         self.assertEqual(result.returncode,0,result.stderr)
