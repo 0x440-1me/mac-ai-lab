@@ -280,20 +280,14 @@ def build_native_app():
 
 def install(args):
     names = list(args.engines)
-    if args.mac_app_only and (args.lazyvim_only or args.all or names or args.studio_only or args.no_mac_app or args.enable_remote_login):
+    if args.mac_app_only and (args.all or names or args.studio_only or args.no_mac_app or args.enable_remote_login):
         fail("--mac-app-only builds only the native app; do not combine it with engine or remote-login installation choices.")
-    if args.enable_remote_login and (args.lazyvim_only or args.studio_only):
+    if args.enable_remote_login and args.studio_only:
         fail("--enable-remote-login is only available with native AI installation.")
     full = args.all or not names
     invalid = [name for name in names if name not in ENGINES]
     if invalid:
         fail("Unknown engine(s): " + ", ".join(invalid) + ". Choose from " + ", ".join(ENGINES))
-    if args.lazyvim_only:
-        if args.all or names or args.studio_only or args.no_lazyvim or args.root:
-            fail("--lazyvim-only cannot be combined with AI installation choices.")
-        import nvim_setup
-        nvim_setup.install()
-        return
     if args.studio_only and (args.all or names):
         fail("--studio-only cannot be combined with engine names or --all.")
     if args.all and names:
@@ -315,9 +309,6 @@ def install(args):
     if not args.studio_only and not args.no_vscode and (args.all or not args.engines):
         import vscode_install
         vscode_install.install()
-    if not args.studio_only and not args.no_lazyvim and (args.all or not args.engines):
-        import nvim_setup
-        nvim_setup.install(ROOT)
     if names:
         do_engines(names)
     else:
@@ -679,8 +670,6 @@ def parser():
     p = argparse.ArgumentParser(description="Mac AI Lab: disposable local inference stack")
     actions = p.add_subparsers(dest="command")
     i = actions.add_parser("install", help="Initialize or install engines without overwriting user folders")
-    i.add_argument("--lazyvim-only", action="store_true", help="Install only Juri's ordinary macOS Neovim setup (no AI lab)")
-    i.add_argument("--no-lazyvim", action="store_true", help="Skip Juri's personal Neovim during full setup")
     i.add_argument("--mac-app-only", action="store_true", help="Build or refresh only the native macOS app inside the chosen AI folder")
     i.add_argument("--no-mac-app", action="store_true", help="Skip native macOS app build; browser Studio still works")
     i.add_argument("--root", metavar="PATH", help="Use and remember a dedicated absolute AI folder in this checkout")

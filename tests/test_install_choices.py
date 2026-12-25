@@ -131,12 +131,12 @@ class Editor(unittest.TestCase):
             self.assertEqual(verify.call_count, 2)
             self.assertEqual(list(self.apps.iterdir()), [self.apps / vs.APP_NAME])
 
-    def test_default_full_only_installs_editor(self):
+    def test_full_setup_vscode_and_native_app_choices(self):
         for args, expect in (([], True), (["--all"], True), (["llama"], False), (["--no-vscode"], False),
                              (["--studio-only"], False)):
             parsed = labctl.parser().parse_args(["install", "--noninteractive", *args])
             with mock.patch.object(labctl, "check_platform"), mock.patch.object(labctl, "choose_root", return_value=False), \
-                    mock.patch.object(labctl, "initialize"), mock.patch.object(labctl, "do_engines"), mock.patch.object(vs, "install") as install, mock.patch("nvim_setup.install"), mock.patch.object(labctl, "build_native_app") as native:
+                    mock.patch.object(labctl, "initialize"), mock.patch.object(labctl, "do_engines"), mock.patch.object(vs, "install") as install, mock.patch.object(labctl, "build_native_app") as native:
                 labctl.install(parsed)
                 self.assertEqual(install.called, expect, args)
                 self.assertEqual(native.called, args in ([], ["--all"], ["--no-vscode"]), args)

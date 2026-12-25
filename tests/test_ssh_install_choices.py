@@ -8,7 +8,7 @@ import labctl
 
 class Choices(unittest.TestCase):
     def check_install(self, cli, tty, answer, expected):
-        args = labctl.parser().parse_args(["install", "--no-vscode", "--no-lazyvim", "--no-import", *cli])
+        args = labctl.parser().parse_args(["install", "--no-vscode", "--no-import", *cli])
         with mock.patch.object(labctl, "check_platform"), mock.patch.object(labctl, "choose_root", return_value=False), \
              mock.patch.object(labctl, "initialize"), mock.patch.object(labctl, "build_native_app"), mock.patch.object(labctl, "do_engines"), \
              mock.patch.object(labctl.sys.stdin, "isatty", return_value=tty), \
@@ -36,7 +36,7 @@ class Choices(unittest.TestCase):
         self.assertEqual(self.check_install(["llama", "--enable-remote-login"], False, "", True), 0)
         self.assertEqual(self.check_install(["--enable-remote-login", "--noninteractive"], True, "", True), 0)
     def test_invalid_modes_reject_before_changes(self):
-        for mode in ("--studio-only", "--lazyvim-only"):
+        for mode in ("--studio-only", "--mac-app-only"):
             args = labctl.parser().parse_args(["install", mode, "--enable-remote-login"])
             with self.assertRaises(labctl.LabError), mock.patch.object(labctl, "configure_remote_login") as enable:
                 labctl.install(args)
@@ -52,7 +52,7 @@ class Choices(unittest.TestCase):
             labctl.remote_login("enable")
             enable.assert_not_called()
     def test_install_failure_never_enables_remote_login(self):
-        args = labctl.parser().parse_args(["install","--no-vscode","--no-lazyvim","--enable-remote-login"])
+        args = labctl.parser().parse_args(["install","--no-vscode","--enable-remote-login"])
         with mock.patch.object(labctl, "check_platform"), mock.patch.object(labctl, "choose_root", return_value=False), mock.patch.object(labctl,"initialize"), mock.patch.object(labctl,"build_native_app"), mock.patch.object(labctl,"do_engines",side_effect=labctl.LabError("engine failed")), mock.patch.object(labctl,"configure_remote_login") as enable:
             with self.assertRaises(labctl.LabError):
                 labctl.install(args)

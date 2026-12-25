@@ -5,7 +5,7 @@ A disposable, native Apple Silicon inference workspace. The checkout contains th
 
 ## New Mac: clone, install, open
 
-Use an Apple Silicon Mac, macOS 15 or newer, a normal (non-root) Terminal and internet access. Both GitHub repositories are public and no GitHub account or sign-in is required. If macOS prompts for Command Line Tools when you run Git, finish Apple's installer first; alternatively run `xcode-select --install`.
+Use an Apple Silicon Mac, macOS 15 or newer, a normal (non-root) Terminal and internet access. This GitHub repository is public and no GitHub account or sign-in is required. If macOS prompts for Command Line Tools when you run Git, finish Apple's installer first; alternatively run `xcode-select --install`.
 
 ```sh
 git clone https://github.com/0x440-1me/mac-ai-lab.git
@@ -24,8 +24,6 @@ The full install sets up llama.cpp, MLX-LM, native vLLM-Metal and Nous Hermes wi
 ```
 
 `--root` takes precedence over `AI_LAB_ROOT`, then the remembered location, then `~/AI-Lab`. The environment variable alone is a temporary override and does not rewrite the pointer. `--noninteractive` skips the location and model-copy prompts; a later manual model import can still ask for credentials. Nonempty, unowned folders are refused. If a saved location disappears, reconnect the volume or explicitly select a new location.
-
-**Juri’s LazyVim is separate too.** Full setup also installs native Neovim with your [own public, locked editor configuration](https://github.com/0x440-1me/juri-nvim-setup) and the tooling it needs; no Homebrew or shell edits. The config is fetched anonymously over HTTPS (no second GitHub sign-in). Run `./install.sh --lazyvim-only` to set up just the editor, or pass `--no-lazyvim` to skip it. Existing unmanaged profiles are never replaced. See [Mac editor setup, paths, and optional notebook support](docs/lazyvim.md).
 
 **VS Code is separate.** Standard full setup installs the current signed Apple-silicon [Microsoft VS Code](https://code.visualstudio.com/docs/setup/mac) at `/Applications/Visual Studio Code.app`. A valid existing native/universal installation is reused without a download. The installer verifies Microsoft’s signing identity, Gatekeeper acceptance and arm64 support. It never replaces an existing bundle, installs extensions, changes PATH, or writes VS Code preferences. VS Code uses standard macOS profile locations when launched and survives AI Lab removal. If Applications is not writable, install the [Apple-silicon app](https://code.visualstudio.com/download) through Finder and rerun. Use `--no-vscode` to skip the app. Failed installs can be resumed; `./install.sh llama` installs only llama.cpp. `./install.sh --studio-only` is the offline/no-download setup; neither focused mode installs VS Code.
 

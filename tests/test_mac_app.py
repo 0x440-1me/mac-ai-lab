@@ -100,8 +100,8 @@ class NativeBundleTests(unittest.TestCase):
         args=labctl.parser().parse_args(["install","--mac-app-only","--noninteractive"])
         with mock.patch.object(labctl,"check_platform"), mock.patch.object(labctl,"choose_root",return_value=False), \
              mock.patch.object(labctl,"initialize"), mock.patch.object(labctl,"build_native_app") as build, \
-             mock.patch.object(labctl,"do_engines") as engines, mock.patch("nvim_setup.install") as nvim, mock.patch("vscode_install.install") as vscode:
-            labctl.install(args); build.assert_called_once(); engines.assert_not_called(); nvim.assert_not_called(); vscode.assert_not_called()
+             mock.patch.object(labctl,"do_engines") as engines, mock.patch("vscode_install.install") as vscode:
+            labctl.install(args); build.assert_called_once(); engines.assert_not_called(); vscode.assert_not_called()
 
 
 class SnapshotLifecycleTests(unittest.TestCase):
