@@ -136,7 +136,7 @@ class Editor(unittest.TestCase):
                              (["--studio-only"], False)):
             parsed = labctl.parser().parse_args(["install", "--noninteractive", *args])
             with mock.patch.object(labctl, "check_platform"), mock.patch.object(labctl, "choose_root", return_value=False), \
-                    mock.patch.object(labctl, "initialize"), mock.patch.object(labctl, "do_engines"), mock.patch.object(vs, "install") as install:
+                    mock.patch.object(labctl, "initialize"), mock.patch.object(labctl, "do_engines"), mock.patch.object(vs, "install") as install, mock.patch("nvim_setup.install"):
                 labctl.install(parsed)
                 self.assertEqual(install.called, expect, args)
 

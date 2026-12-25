@@ -208,6 +208,12 @@ def install(args):
     invalid = [name for name in names if name not in ENGINES]
     if invalid:
         fail("Unknown engine(s): " + ", ".join(invalid) + ". Choose from " + ", ".join(ENGINES))
+    if args.lazyvim_only:
+        if args.all or names or args.studio_only or args.no_lazyvim or args.root:
+            fail("--lazyvim-only cannot be combined with AI installation choices.")
+        import nvim_setup
+        nvim_setup.install()
+        return
     if args.studio_only and (args.all or names):
         fail("--studio-only cannot be combined with engine names or --all.")
     if args.all and names:
@@ -224,6 +230,9 @@ def install(args):
     if not args.studio_only and not args.no_vscode and (args.all or not args.engines):
         import vscode_install
         vscode_install.install()
+    if not args.studio_only and not args.no_lazyvim and (args.all or not args.engines):
+        import nvim_setup
+        nvim_setup.install(ROOT)
     if names:
         do_engines(names)
     else:
@@ -561,6 +570,8 @@ def parser():
     p = argparse.ArgumentParser(description="Mac AI Lab: disposable local inference stack")
     actions = p.add_subparsers(dest="command")
     i = actions.add_parser("install", help="Initialize or install engines without overwriting user folders")
+    i.add_argument("--lazyvim-only", action="store_true", help="Install only Juri's ordinary macOS Neovim setup (no AI lab)")
+    i.add_argument("--no-lazyvim", action="store_true", help="Skip Juri's personal Neovim during full setup")
     i.add_argument("--root", metavar="PATH", help="Use and remember a dedicated absolute AI folder in this checkout")
     i.add_argument("--noninteractive", action="store_true", help="Skip folder and model-copy prompts; use saved folder or ~/AI-Lab")
     i.add_argument("--no-vscode", action="store_true", help="Skip the ordinary /Applications VS Code install during full setup")
