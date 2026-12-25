@@ -138,12 +138,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         manager=getattr(srv,"gateway",None);reserved=False;certain=True
         try:
             if not srv.alive():self.reply(503,"LAN model is no longer running");return
-            if not srv.allowed_peer(self.client_address[0]):self.reply(403,"Client is not an approved LAN peer");return
+            required=srv.lan_key_required()
+            if not srv.allowed_peer(self.client_address[0],required):self.reply(403,"Client is not an approved LAN peer");return
             host=self.headers.get_all("Host")
             if not (srv.allowed_host(host) if manager else host==[srv.host]) or self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")=="cross-site":
                 self.reply(403,"Use a trusted direct API client");return
             auth=self.headers.get_all("Authorization") or []
-            key=srv.expected_key() if manager else read_key(srv.keyfile)
+            key=srv.expected_key(required)
             if key is not None and (len(auth)!=1 or not auth[0].isascii() or not hmac.compare_digest(auth[0],"Bearer "+key)):
                 self.reply(401,"Valid API key required");return
             get_paths=GET|({"/health","/metrics"} if manager and srv.local else set())
@@ -270,11 +271,24 @@ class Server(http.server.ThreadingHTTPServer):
         self.upstream_port=upstream_port;self.upstream_key=upstream_key
         settings=engine.active_settings
         self.model=settings.get("alias") or settings.get("served_model_name") or "default_model"
+        self.auth_required=settings.get("lan_api_key_enabled",True)
         self.connections_lock=threading.Lock();self.clients=set();self.upstreams=set()
         self.stopping=threading.Event();self.slots=threading.BoundedSemaphore(12)
         super().__init__((cfg["bind"],cfg["port"]),Handler);self.timeout=.25
-    def allowed_peer(self,addr):
-        return private_ipv4(addr) and (addr in self.peers if self.peers is not None else ipaddress.IPv4Address(addr) in self.network)
+    def lan_key_required(self):
+        return bool(self.auth_required)
+    def allowed_peer(self,addr,required=None):
+        if not private_ipv4(addr):return False
+        if required is None:required=bool(getattr(self,"auth_required",True))
+        explicit=self.peers is not None and addr in self.peers
+        on_link=ipaddress.IPv4Address(addr) in self.network
+        # Family mode (key intentionally disabled) admits only the actual
+        # private on-link subnet plus the existing explicit approved peers.
+        # Key-enabled mode retains the original peer filter exactly.
+        return explicit or (on_link and (self.peers is None or not required))
+    def expected_key(self,required=None):
+        if required is None:required=self.lan_key_required()
+        return read_key(self.keyfile) if required else None
     def abort_connections(self):
         self.stopping.set()
         with self.connections_lock:
@@ -304,6 +318,11 @@ class LanBridge:
         self.root=Path(root);self.lock=threading.RLock();self.server=None;self.thread=None;self.owner=None;self.error=""
     def reveal_key(self):
         return ensure_key(self.root)
+    def set_auth(self,name,required):
+        # New requests use the new rule; peer/host/origin filtering is unchanged.
+        with self.lock:
+            if self.server is not None and self.owner==name:
+                self.server.auth_required=bool(required)
     def start(self,name,engine,enabled=None):
         with self.lock:
             self.error=""
@@ -345,11 +364,11 @@ class LanBridge:
         if t is not None:t.join(timeout=3)
         if t is not None and t.is_alive():
             raise OSError("LAN listener is still stopping")
-    def status(self,name,enabled=False):
+    def status(self,name,enabled=False,auth_required=True):
         with self.lock:
             active=self.server is not None and self.server.alive()
             same=bool(active and self.owner==name)
-            result={"enabled":bool(enabled),"active":same,"endpoint":"http://"+self.server.host+"/v1" if same else None,"detail":""}
+            result={"enabled":bool(enabled),"active":same,"auth_required":bool(self.server.auth_required if same else auth_required),"endpoint":"http://"+self.server.host+"/v1" if same else None,"detail":""}
             if self.error and enabled and not same:result["detail"]=self.error
             elif active and not same:result["detail"]="LAN is in use by "+self.owner+". Stop it before exposing another runtime."
             elif enabled and not same:result["detail"]="LAN opens on the next model server start, on the configured API port."

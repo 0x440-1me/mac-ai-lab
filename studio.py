@@ -64,7 +64,7 @@ class Studio:
             if row:
                 profile=profiles.get(row["id"],row)
                 result["profile_pending"]=any(active.get(k)!=v for k,v in profile.items())
-        if not gateway:return {**result,"lan":self.lan.status(name,enabled),"catalog":{"armed":False}}
+        if not gateway:return {**result,"lan":self.lan.status(name,enabled,result["settings"].get("lan_api_key_enabled",True)),"catalog":{"armed":False}}
         result["lan"]=gateway.lan_status(enabled);result["catalog"]=gateway.status()
         result["endpoint"]=f"http://{LOOP}:{gateway.settings['port']}/v1"
         result["auth_enabled"]=bool(gateway.settings.get("api_key_enabled"))
@@ -172,7 +172,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.response(200,{"ok":True})
                     if path=="/api/key":return self.response(200,{"key":eng.reveal_key()})
                     if path=="/api/lan-key":
-                        if not eng.configuration()["settings"].get("lan_enabled"):raise ValueError("Enable and save LAN access first")
+                        config=eng.configuration()["settings"]
+                        if not config.get("lan_enabled"):raise ValueError("Enable and save LAN access first")
+                        if not config.get("lan_api_key_enabled",True):raise ValueError("LAN key requirement is off. Enable and save it to reveal the existing key.")
                         return self.response(200,{"key":self.app.lan.reveal_key()})
                     if path=="/api/unload":
                         self.app.stop(name);return self.response(200,{"ok":True})
@@ -214,6 +216,7 @@ class Handler(BaseHTTPRequestHandler):
                         # to concurrent gateway readers without touching common
                         # listener settings or interrupting an in-flight load.
                         gateway.settings={**gateway.settings,**{k:saved[k] for k in IDENTITY if k in saved}}
+                        gateway.set_lan_auth(saved["lan_api_key_enabled"])
                         if gateway.settings["idle_ttl_minutes"]!=saved["idle_ttl_minutes"]:
                             gateway.set_ttl(saved["idle_ttl_minutes"])
                         if not saved.get("lan_enabled"):
@@ -221,6 +224,9 @@ class Handler(BaseHTTPRequestHandler):
                         elif gateway.settings["port"]==saved["port"]:
                             self.app.assert_lan_available(name);gateway.set_lan(True)
                         return self.response(200,{"ok":True,"settings":saved})
+                    self.app.lan.set_auth(name,saved["lan_api_key_enabled"])
+                    with eng.lock:
+                        if eng.active_settings:eng.active_settings["lan_api_key_enabled"]=saved["lan_api_key_enabled"]
                     if not saved.get("lan_enabled"):
                         self.app.lan.stop(name)
                         with eng.lock:

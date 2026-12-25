@@ -6,7 +6,7 @@ from pathlib import Path
 from llama_engine import atomic_private
 
 IDENTITY={"model","source","alias","served_model_name","hf_offline"}
-COMMON={"port","lan_enabled","api_key_enabled","model_catalog_enabled","idle_ttl_minutes"}
+COMMON={"port","lan_enabled","lan_api_key_enabled","api_key_enabled","model_catalog_enabled","idle_ttl_minutes"}
 # Endpoint diagnostics are runtime-wide except model-specific inference values;
 # other settings (including approved local projector/adapter/tokenizer) are profiles.
 SHARED=IDENTITY|COMMON

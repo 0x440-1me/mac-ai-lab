@@ -1,5 +1,6 @@
 """Managed catalog alias and TTL tests (no model weights or user data)."""
 import http.client
+import ipaddress
 import json
 from pathlib import Path
 import tempfile
@@ -113,6 +114,21 @@ ThreadingHTTPServer(('127.0.0.1',int(sys.argv[sys.argv.index('--port')+1])),H).s
         key=self.studio("/api/lan-key",{"engine":"llama"})[1]["key"]
         self.assertEqual(self.call(addr,self.port,"/v1/models")[0],401)
         headers={"Authorization":"Bearer "+key}
+        self.assertEqual(self.studio("/api/config",{"engine":"llama","settings":{"lan_api_key_enabled":False}})[0],200)
+        self.assertFalse(self.studio("/api/status?engine=llama")[1]["lan"]["auth_required"])
+        self.assertEqual(self.call(addr,self.port,"/v1/models")[0],200)
+        self.assertEqual(self.call(addr,self.port,"/api/state")[0],404)
+        self.assertEqual(self.call(addr,self.port,"/v1/models",headers={"Origin":"https://foreign.invalid"})[0],403)
+        remote=g.remote;peers=remote.peers;network=remote.network;remote.peers=frozenset(["192.0.2.1"])
+        try:
+            self.assertEqual(self.call(addr,self.port,"/v1/models")[0],200)
+            remote.network=ipaddress.ip_network("192.0.2.0/24")
+            self.assertEqual(self.call(addr,self.port,"/v1/models")[0],403)
+        finally:remote.peers=peers;remote.network=network
+        self.assertEqual(self.call(addr,self.port,"/v1/completions",{"model":other,"prompt":"hi","ttl":1})[0],200)
+        self.assertEqual(self.studio("/api/config",{"engine":"llama","settings":{"lan_api_key_enabled":True}})[0],200)
+        self.assertEqual(self.studio("/api/lan-key",{"engine":"llama"})[1]["key"],key)
+        self.assertEqual(self.call(addr,self.port,"/v1/models")[0],401)
         self.assertEqual(self.call(addr,self.port,"/api/state",headers=headers)[0],404)
         self.assertEqual(self.call(addr,self.port,"/v1/completions",{"model":other,"prompt":"hi","ttl":1},headers)[0],200)
         self.assertEqual(self.studio("/api/config",{"engine":"llama","settings":{"lan_enabled":False}})[0],200)

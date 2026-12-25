@@ -49,6 +49,9 @@ class ConfigTests(unittest.TestCase):
                 self.assertIs(eng.configuration()["settings"]["lan_enabled"],False)
                 self.assertFalse(a.engine_state(name)["lan"]["enabled"])
                 self.assertFalse(a.engine_state(name)["lan"]["active"])
+                self.assertIs(eng.configuration()["settings"]["lan_api_key_enabled"],True)
+                self.assertIs(a.engine_state(name)["lan"]["auth_required"],True)
+                with self.assertRaises(ValueError):eng.config({"lan_api_key_enabled":"no"})
                 with self.assertRaises(ValueError):eng.config({"lan_enabled":"yes"})
             self.assertFalse((Path(tmp)/"lan-api").exists())
         dummy=SimpleNamespace(peers=None,network=ipaddress.ip_network("192.168.20.0/24"))
@@ -58,6 +61,10 @@ class ConfigTests(unittest.TestCase):
         dummy.peers=frozenset(["192.168.21.100"])
         self.assertFalse(lan.Server.allowed_peer(dummy,"192.168.20.100"))
         self.assertTrue(lan.Server.allowed_peer(dummy,"192.168.21.100"))
+        self.assertTrue(lan.Server.allowed_peer(dummy,"192.168.20.100",False))
+        self.assertTrue(lan.Server.allowed_peer(dummy,"192.168.21.100",False))
+        self.assertFalse(lan.Server.allowed_peer(dummy,"192.168.22.100",False))
+        self.assertFalse(lan.Server.allowed_peer(dummy,"8.8.8.8",False))
 
 class SamePortTests(unittest.TestCase):
     def setUp(self):
@@ -103,6 +110,36 @@ ThreadingHTTPServer(('127.0.0.1',int(sys.argv[sys.argv.index('--port')+1])),H).s
             except OSError:pass
             time.sleep(.05)
         self.fail("Model fixture not ready")
+    def test_optional_lan_key_preserves_native_key_and_peer_rules(self):
+        self.assertEqual(self.load(model="gguf/tiny.gguf",alias="test-alias",gpu_layers="0",port=self.port,api_key_enabled=True,lan_enabled=True)[0],200)
+        self.wait_ready()
+        key=self.studio("/api/lan-key",{"engine":"llama"})[1]["key"]
+        native=self.e.get_key()
+        self.assertNotEqual(key,native)
+        self.assertEqual(self.lan_call("/v1/models")[0],401)
+        self.assertEqual(self.config(lan_api_key_enabled=False)[0],200)
+        self.assertFalse(self.studio("/api/status?engine=llama")[1]["lan"]["auth_required"])
+        self.assertEqual(self.studio("/api/lan-key",{"engine":"llama"})[0],400)
+        self.assertEqual(self.lan_call("/v1/models")[0],200)
+        code,result=self.lan_call("/v1/chat/completions",{"model":"test-alias","messages":[{"role":"user","content":"Hi"}]})
+        self.assertEqual(code,200);self.assertEqual(result["upstream_auth"],"Bearer "+native)
+        self.assertEqual(self.lan_call("/api/state")[0],404)
+        self.assertEqual(self.lan_call("/v1/models",headers={"Host":"outside.example"})[0],403)
+        self.assertEqual(self.lan_call("/v1/models",headers={"Origin":"http://outside.example"})[0],403)
+        # Existing peer list is checked before authentication, including with no key.
+        server=self.a.lan.server;original=server.peers;network=server.network
+        disallowed="192.0.2.1";server.peers=frozenset([disallowed])
+        try:
+            # Family on-link access survives the old explicit allowlist.
+            self.assertEqual(self.lan_call("/v1/models")[0],200)
+            server.network=ipaddress.ip_network("192.0.2.0/24")
+            self.assertEqual(self.lan_call("/v1/models")[0],403)
+        finally:server.peers=original;server.network=network
+        self.assertEqual(self.config(lan_api_key_enabled=True)[0],200)
+        self.assertTrue(self.studio("/api/status?engine=llama")[1]["lan"]["auth_required"])
+        self.assertEqual(self.lan_call("/v1/models")[0],401)
+        self.assertEqual(self.studio("/api/lan-key",{"engine":"llama"})[1]["key"],key)
+        self.assertEqual(self.lan_call("/v1/models",key=key)[0],200)
     def test_same_port_auth_toggle_and_local_continuity(self):
         self.assertEqual(self.load(model="gguf/tiny.gguf",alias="test-alias",gpu_layers="0",port=self.port)[0],200)
         self.wait_ready();self.unavailable()

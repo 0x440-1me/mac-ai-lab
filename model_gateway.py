@@ -88,12 +88,16 @@ class GatewayServer(lan.Server):
         self.slots=threading.BoundedSemaphore(16)
         lan.http.server.ThreadingHTTPServer.__init__(self,(cfg["bind"],cfg["port"]),lan.Handler);self.timeout=.25
     def alive(self):return not self.stopping.is_set() and not self.gateway.stopping.is_set()
-    def allowed_peer(self,addr):
-        return addr==lan.LOOP if self.local else super().allowed_peer(addr)
+    def lan_key_required(self):
+        return bool(self.gateway.settings.get("lan_api_key_enabled",True))
+    def allowed_peer(self,addr,required=None):
+        return addr==lan.LOOP if self.local else super().allowed_peer(addr,self.lan_key_required() if required is None else required)
     def allowed_host(self,values):
         return values==[self.host] or self.local and values==["localhost:"+str(self.server_port)]
-    def expected_key(self):
-        return self.gateway.local_key() if self.local else lan.read_key(self.keyfile)
+    def expected_key(self,required=None):
+        if self.local:return self.gateway.local_key()
+        if required is None:required=self.lan_key_required()
+        return lan.read_key(self.keyfile) if required else None
 
 class Gateway:
     def __init__(self,root,name,engine,aliases,settings,profiles=None):
@@ -136,6 +140,8 @@ class Gateway:
             # Closing the listener immediately releases the port; work loop closes again harmlessly.
             s.server_close()
         self.settings["lan_enabled"]=bool(enabled)
+    def set_lan_auth(self,required):
+        self.settings={**self.settings,"lan_api_key_enabled":bool(required)}
     def set_ttl(self,minutes):
         with self.lock:
             self.settings["idle_ttl_minutes"]=minutes;self.ttl_seconds=minutes*60
@@ -266,6 +272,6 @@ class Gateway:
                 "uncertain":self.uncertain,"detail":self.detail}
     def lan_status(self,enabled):
         remote=self.remote if self.remote and self.remote.alive() else None
-        return {"enabled":bool(enabled),"active":bool(remote),"endpoint":"http://"+remote.host+"/v1" if remote else None,
+        return {"enabled":bool(enabled),"active":bool(remote),"auth_required":bool(self.settings.get("lan_api_key_enabled",True)),"endpoint":"http://"+remote.host+"/v1" if remote else None,
                 "detail":"Gateway remains reachable while models are idle." if remote else ""}
 
