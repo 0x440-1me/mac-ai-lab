@@ -30,7 +30,7 @@ FIELDS = [
     field("Agent support","reasoning_parser","Reasoning parser","select","none","Use the supported model-specific reasoning format.",options=["none","qwen3"]),
     field("Endpoint","port","API port","integer",PORT,"Mac loopback; when LAN is enabled, both use this same port. Changes require restart.",min=1024,max=65535,step=1),
     field("Endpoint","lan_enabled","Expose to LAN","boolean",False,"Trusted private network only. save to enable on the active API port, or start the model. Save off to close access immediately."),
-    field("Endpoint","lan_api_key_enabled","Require LAN API key","boolean",True,"Recommended. Turn off only on a trusted isolated LAN: devices on the active physical LAN subnet and existing explicitly approved peers may use the inference API without a key. Applies to new requests after Save."),
+    field("Endpoint","lan_api_key_enabled","Require LAN API key","boolean",True,"Turn off for key-free access on your home LAN. Changes apply after Save."),
     field("Endpoint","model_catalog_enabled","On-demand model catalog","boolean",False,"Start a managed local API gateway. Its installed model catalog remains available while weights are unloaded; requires restart."),
     field("Endpoint","idle_ttl_minutes","Idle model TTL (minutes)","integer",15,"0 keeps weights loaded; 1–1440 minutes since inference completes. No idle unload while requests are active.",min=0,max=1440,step=1,visible_if={"model_catalog_enabled":True}),
     field("Endpoint","api_key_enabled","Protect OpenAI API","boolean",True,"Generated local secret protects upstream OpenAI API routes only; some diagnostic/native routes remain unauthenticated. Never expose or forward the listener."),
