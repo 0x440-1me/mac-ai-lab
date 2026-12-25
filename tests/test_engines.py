@@ -131,6 +131,11 @@ class ArchiveBinaryResolver(unittest.TestCase):
         self.assertIn("multiple distinct",result.stderr)
 
 class HermesUvScope(unittest.TestCase):
+    def test_webapp_build_only_does_not_pass_runtime_bind_flags(self):
+        source = ENGINE_SCRIPT.read_text()
+        self.assertIn('"$target" webapp --build-only', source)
+        self.assertNotIn('webapp --host 127.0.0.1 --port 9120 --build-only', source)
+
     def test_only_conflicting_preference_is_removed_and_store_preserved(self):
         scope=ENGINE_SCRIPT.with_name("hermes_env.sh")
         preserved={"UV_PYTHON_INSTALL_DIR":"/lab/python","UV_CACHE_DIR":"/lab/cache/uv",

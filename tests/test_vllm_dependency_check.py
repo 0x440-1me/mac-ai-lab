@@ -11,7 +11,9 @@ class NativeTorchOverride(unittest.TestCase):
     def setUp(self):
         self.versions={"vllm":"0.35.0+cpu","vllm-metal":"0.35.0",**check.PINS}
         self.pins="\n".join(["# official MPS override",check.TORCH_INDEX,*[name+"=="+pin for name,pin in check.PINS.items()]])
-        self.requires=[str(check.CORE_REQUIREMENT),"numpy>=1.24"]
+        self.requires=[str(check.CORE_WHEEL_REQUIREMENT),
+                       "torch==2.14.0+cpu; platform_machine == 'x86_64' or platform_machine == 's390x' or platform_machine == 'aarch64'",
+                       "numpy>=1.24"]
         self.report=("Using Python 3.12.13 environment at: /fixture/venv\n"
                      "Checked 328 packages in 88ms\nFound 1 incompatibility\n"
                      "The package `vllm` requires `torch==2.14.0 ; platform_machine == 'ppc64le' or platform_machine == 'riscv64' or sys_platform == 'darwin'`, "
@@ -27,6 +29,7 @@ class NativeTorchOverride(unittest.TestCase):
         self.check()
         plain=self.report.replace(" ; platform_machine == 'ppc64le' or platform_machine == 'riscv64' or sys_platform == 'darwin'","")
         self.check(check_output=plain)
+        self.check(core_requires=[str(check.CORE_REQUIREMENT)])
 
     def test_additional_or_unrecognized_dependency_failure_never_ignored(self):
         for report in (self.report.replace("Found 1 incompatibility","Found 2 incompatibilities")+
@@ -50,6 +53,7 @@ class NativeTorchOverride(unittest.TestCase):
             {"pins_text":self.pins.replace("torchaudio==2.11.0.dev20261130","torchaudio==2.11.1")},
             {"pins_text":self.pins+"\nother-package==1"},
             {"core_requires":["torch==2.13.0"]},
+            {"core_requires":["torch==2.14.0; platform_system == 'Darwin'"]},
             {"versions":dict(self.versions,vllm="0.34.0")},
             {"check_output":self.report.replace("2.16.0.dev20261130","2.16.0.dev20261201")},
         ):

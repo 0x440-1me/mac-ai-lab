@@ -444,7 +444,8 @@ PY_HERMES_WRAPPER
     "$target" --version >> "$receipt" 2>&1
     "$target" pm status > "$dest/pm-status.json"
     log "Building official Hermes Desktop Webapp (no gateway launch or login)..."
-    "$target" webapp --host 127.0.0.1 --port 9120 --build-only
+    # Upstream build-only does not accept runtime binding flags.
+    "$target" webapp --build-only
     [ -f "$dest/source/apps/desktop/dist-webapp/index.html" ] || fail "Hermes Webapp did not produce index.html"
     printf 'Hermes webapp: official frontend built; gateway not started\n' >> "$receipt"
     ;;

@@ -21,6 +21,10 @@ PINS = {
     "torchaudio": "2.11.0.dev20261130",
 }
 CORE_REQUIREMENT = Requirement("torch==2.14.0; platform_machine == 'ppc64le' or platform_machine == 'riscv64' or sys_platform == 'darwin'")
+# The actual macOS wheel uses platform_system, while uv normalizes this
+# equivalent Darwin marker into sys_platform and reorders the OR clauses.
+CORE_WHEEL_REQUIREMENT = Requirement("torch==2.14.0; platform_system == 'Darwin' or platform_machine == 'ppc64le' or platform_machine == 'riscv64'")
+CORE_REQUIREMENTS = (CORE_REQUIREMENT, CORE_WHEEL_REQUIREMENT)
 TORCH_INDEX = "--extra-index-url https://download.pytorch.org/whl/nightly/cpu"
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
@@ -42,7 +46,7 @@ def validate_override(plugin_tag, core_tag, machine, system, versions, pins_text
     require(all(Version(versions.get(name, "0")).public == pin for name, pin in PINS.items()),
             "The installed Torch family does not match the Metal wheel's complete pinned trio")
     requirements = [Requirement(req) for req in core_requires]
-    require(sum(req == CORE_REQUIREMENT for req in requirements) == 1,
+    require(sum(req in CORE_REQUIREMENTS for req in requirements) == 1,
             "Installed vLLM metadata does not contain the reviewed core Torch pin")
 
     lines = [ANSI.sub("", line).strip() for line in check_output.splitlines() if ANSI.sub("", line).strip()]
@@ -60,7 +64,7 @@ def validate_override(plugin_tag, core_tag, machine, system, versions, pins_text
     require(match is not None, "Missing expected core Torch dependency conflict")
     requirement = Requirement(match.group(1))
     require(requirement.name == "torch" and requirement.specifier == CORE_REQUIREMENT.specifier
-            and (requirement.marker is None or requirement.marker == CORE_REQUIREMENT.marker)
+            and (requirement.marker is None or any(requirement.marker == req.marker for req in CORE_REQUIREMENTS))
             and Version(match.group(2)) == Version(versions["torch"]),
             "uv's incompatibility is not the reviewed vLLM Core Torch override")
 
