@@ -69,9 +69,39 @@ _, n, u, d = assets[0]
 print(tag);print(n);print(u);print(d or "unpublished")
 PY
 }
+find_binary() {
+  # With our private umask, a downloaded executable may be mode 0700.
+  # find -perm -111 incorrectly requires all three execute bits and
+  # -type f misses in-tree executable symlinks. Resolve securely instead.
+  /usr/bin/env python3 - "$1" "$2" <<'PY_BINARY'
+import os, re, sys
+from pathlib import Path
+root, name = Path(sys.argv[1]).resolve(strict=True), sys.argv[2]
+if not root.is_dir() or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", ".."):
+    raise SystemExit("engine install: Invalid archive directory or executable name")
+found = set()
+for path in root.rglob(name):
+    try:
+        candidate = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        continue
+    if root not in candidate.parents:
+        raise SystemExit("engine install: Archive executable resolves outside extraction directory: " + name)
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        found.add(candidate)
+if len(found) != 1:
+    raise SystemExit("engine install: " + name + (" not found (or not executable) in archive" if not found else " has multiple distinct executable matches in archive"))
+print(next(iter(found)))
+PY_BINARY
+}
 if [ "${1:-}" = --resolve-asset ]; then
   [ "$#" -eq 3 ] || fail "usage: --resolve-asset kind release.json"
   resolve_asset "$2" "$3"
+  exit
+fi
+if [ "${1:-}" = --find-binary ]; then
+  [ "$#" -eq 3 ] || fail "usage: --find-binary extraction-directory executable-name"
+  find_binary "$2" "$3"
   exit
 fi
 mode=install
@@ -204,12 +234,6 @@ extract() {
     *) fail "Unrecognized release archive $1" ;;
   esac
 }
-find_binary() {
-  local answer
-  answer=$(find "$1" -type f -name "$2" -perm -111 -print | head -n 1)
-  [ -n "$answer" ] || fail "$2 not found in archive"
-  printf '%s\n' "$answer"
-}
 ensure_uv() (
   if [ -x "$ROOT/bin/uv" ]; then exit 0; fi
   mkdir "$ROOT/engines/.install-uv" 2>/dev/null || fail "Other uv installation is active"
@@ -252,6 +276,7 @@ case "$kind" in
     fi
     extract "$REL_FILE" "$dest/extracted"
     target=$(find_binary "$dest/extracted" llama-server)
+    /usr/bin/lipo -verify_arch arm64 "$target" || fail "llama-server is not an Apple Silicon executable"
     "$target" --version >> "$receipt" 2>&1
     ;;
   mlx)

@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -67,5 +68,66 @@ class ReleaseResolver(unittest.TestCase):
         self.assertNotEqual(self.resolve("llama","v1.1.1",[asset("llama-v1.1.1-bin-macos-arm64.tar.gz")],prerelease=True).returncode,0)
     def test_draft_rejected(self):
         self.assertNotEqual(self.resolve("tag","v1.1.1",[],draft=True).returncode,0)
+
+
+class ArchiveBinaryResolver(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)/"extracted"
+        self.root.mkdir()
+
+    def executable(self, path):
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(b"fixture")
+        path.chmod(0o700)
+        return path
+
+    def resolve(self,name):
+        return subprocess.run(["bash",str(ENGINE_SCRIPT),"--find-binary",str(self.root),name],capture_output=True,text=True)
+
+    def test_actual_llama_archive_layout_with_private_umask(self):
+        # The official b13708 tarball has this nested executable + adjacent
+        # dylib. Extracting its 0755 members under umask 077 yields 0700.
+        binary=self.executable(self.root/"llama-b13708/llama-server")
+        library=self.executable(binary.parent/"libllama-server-impl.dylib")
+        old=subprocess.run(["find",str(self.root),"-type","f","-name","llama-server","-perm","-111","-print"],capture_output=True,text=True,check=True)
+        self.assertEqual(old.stdout,"")
+        result=self.resolve("llama-server")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(Path(result.stdout.strip()),binary.resolve())
+        self.assertTrue(library.is_file())
+        self.assertEqual(binary.stat().st_mode&0o777,0o700)
+
+    def test_private_uv_release_binary(self):
+        binary=self.executable(self.root/"uv-aarch64-apple-darwin/uv")
+        result=self.resolve("uv")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(Path(result.stdout.strip()),binary.resolve())
+
+    def test_internal_executable_symlink_resolved_and_external_refused(self):
+        target=self.executable(self.root/"bin/server-real")
+        link=self.root/"llama-server"
+        link.symlink_to(target.relative_to(self.root))
+        result=self.resolve("llama-server")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(Path(result.stdout.strip()),target.resolve())
+        outside=self.executable(Path(self.tmp.name)/"outside")
+        link.unlink(); link.symlink_to(outside)
+        result=self.resolve("llama-server")
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("outside extraction directory",result.stderr)
+
+    def test_missing_nonexecutable_or_ambiguous_matches_refused(self):
+        result=self.resolve("llama-server")
+        self.assertNotEqual(result.returncode,0)
+        path=self.root/"llama-server";path.write_bytes(b"not executable");path.chmod(0o600)
+        self.assertNotEqual(self.resolve("llama-server").returncode,0)
+        path.chmod(0o700)
+        self.executable(self.root/"duplicate/llama-server")
+        result=self.resolve("llama-server")
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("multiple distinct",result.stderr)
+
 if __name__=="__main__":
     unittest.main()
