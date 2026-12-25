@@ -41,8 +41,8 @@ function updateModelContext(){
   }
 }
 
-const labelStatus=s=>({ready:"Ready",running:"Running",loading:"Loading",starting:"Starting",failed:"Error",error:"Error",offline:"Offline",stopped:"Offline",missing:"Not installed",stopping:"Stopping",unhealthy:"Unhealthy"})[s]||"Offline";
-const isRunning=s=>["ready","running","loading","starting","stopping","unhealthy"].includes(s);
+const labelStatus=s=>({ready:"Ready",running:"Running",loading:"Loading",idle:"Ready · idle",starting:"Starting",failed:"Error",error:"Error",offline:"Offline",stopped:"Offline",missing:"Not installed",stopping:"Stopping",unhealthy:"Unhealthy"})[s]||"Offline";
+const isRunning=s=>["ready","running","idle","loading","starting","stopping","unhealthy"].includes(s);
 const readable=x=>String(x??"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());
 const fmtBytes=n=>Number.isFinite(n)?n===0?"0 B":n>=1073741824?(n/1073741824).toFixed(2)+" GiB":n>=1048576?(n/1048576).toFixed(1)+" MiB":n>=1024?(n/1024).toFixed(1)+" KiB":n+" B":"—";
 const fmtTime=s=>Number.isFinite(s)?(s>=3600?Math.floor(s/3600)+"h ":"")+(s>=60?Math.floor(s%3600/60)+"m ":"")+Math.floor(s%60)+"s":"—";
@@ -65,7 +65,7 @@ function normalizeFields(fields){
 }
 function readConfig(j,s,discard=false){
   const dirty=!equal(s.settings,s.draft),previous=s.settings;
-  s.fields=normalizeFields(j.fields);s.presets=Array.isArray(j.presets)?j.presets:Object.entries(j.presets||{}).map(([name,settings])=>({name,settings}));
+  s.fields=normalizeFields(j.fields).filter(f=>!["alias","served_model_name"].includes(f.key));s.presets=Array.isArray(j.presets)?j.presets:Object.entries(j.presets||{}).map(([name,settings])=>({name,settings}));
   s.settings={...j.settings};s.modelDir=j.model_dir||s.modelDir;
   if(!s.initialized||discard||!dirty){s.draft={...s.settings};}
   else if(!equal(previous,s.settings)){
@@ -173,6 +173,14 @@ function renderModels(){
   for(const m of list){
     const row=document.createElement("article");row.className="model-row";const icon=document.createElement("span");icon.className="model-icon";icon.textContent="◈";const body=document.createElement("div"),title=document.createElement("b"),detail=document.createElement("small");title.textContent=m.name||m.id;
     detail.textContent=[m.format==="gguf"&&engine==="vllm"?"GGUF · experimental":m.kind||m.architecture|| (engine==="llama"?"GGUF":"MLX / HF"),Number.isFinite(m.bytes)?fmtBytes(m.bytes):"",m.shards>1?m.shards+" shards":"","Model-declared max: "+contextText(declaredContext(m)),m.reason||""].filter(Boolean).join(" · ");body.append(title,detail);
+    if(m.api_alias){
+      const form=document.createElement("div");form.className="model-alias-form";
+      const label=document.createElement("label");label.textContent="API alias";label.className="model-alias-label";
+      const input=document.createElement("input");input.value=m.api_alias;input.maxLength=96;input.pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,95}";input.required=true;input.dataset.modelAlias="true";input.setAttribute("aria-label","API alias for "+(m.name||m.id));label.append(input);
+      const save=document.createElement("button");save.textContent="Save alias";save.className="secondary model-alias-save";save.disabled=busy||isRunning(s.status?.status);
+      save.addEventListener("click",async()=>{if(busy||s!==current()||isRunning(s.status?.status))return;if(!input.checkValidity()){tell("Alias must be 1–96 letters, digits, dot, underscore or hyphen.");return;}busy=true;renderActions();try{await api("model-alias",null,{engine,model:m.id,alias:input.value});await readAll(engine);tell("Model API alias saved.","info");}catch(e){tell(e.message);}finally{busy=false;renderActions();}});
+      form.append(label,save);body.append(form);
+    }
     const button=document.createElement("button");button.className="secondary model-use";button.textContent=m.eligible===false?"Unavailable":"Use model";button.dataset.modelEligible=String(m.eligible!==false);button.disabled=m.eligible===false||busy;
     button.addEventListener("click",()=>{if(busy||m.eligible===false||s!==current())return;const field=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id");if(!field){tell("This runtime has no model selector.");return;}s.draft[field.key]=m.id;if(engine!=="llama")s.draft.source=engine==="vllm"&&m.format==="gguf"?"gguf":"local";renderSettings();renderActions();setView("settings");});row.append(icon,body,button);rows.append(row);
   }
@@ -183,10 +191,11 @@ function renderStatus(){
  const s=current(),st=s.status||{},status=st.status||"offline",nice=st.installed===false&&status==="offline"?"Not installed":labelStatus(status),running=isRunning(status),metrics=st.metrics||{};
  $("engineBadge").className="status "+status;$("engineBadge").lastElementChild.textContent=nice;
  $("monitorBadge").textContent=nice;$("monitorOrb").className="monitor-orb "+status;$("monitorStatus").textContent=nice;$("monitorDetail").textContent=st.detail||(st.installed===false?"Install with ./install.sh "+engine+".":!running?"Server is not running.":"Managed local process.");
- $("heroModel").textContent=running?(st.model||st.active_settings?.model||"No model loaded"):(s.draft.model?"Selected: "+s.draft.model:"No model selected");$("heroModel").title=$("heroModel").textContent;
+ $("heroModel").textContent=running?(st.catalog?.armed?(st.catalog.loaded||"No model loaded"):(st.model||st.active_settings?.model||"No model loaded")):(s.draft.model?"Selected: "+s.draft.model:"No model selected");$("heroModel").title=$("heroModel").textContent;
  const lan=st.lan||{};if(!lan.enabled){$("lanKey").textContent="";$("lanKeyValue").hidden=true;$("revealLanKey").textContent="Reveal LAN API key";}$("lanPanel").hidden=!(lan.active||lan.enabled);$("revealLanKey").disabled=!lan.enabled;$("lanEndpoint").textContent=lan.endpoint||"Available when server starts";$("copyLanEndpoint").disabled=!lan.endpoint;$("hostNote").textContent=lan.detail||(lan.active?"Direct LAN is active for this runtime.":"Mac-local inference endpoint.");
- $("endpoint").textContent=st.endpoint||"http://127.0.0.1:"+meta[engine].port+"/v1";$("apiAlias").textContent=(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name||engine==="mlx"?"Model alias: "+(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name||"default_model")+" · ":"")+(st.auth_supported===false?"Native API has no authentication; loopback only":st.auth_enabled?"Bearer auth enabled":"OpenAI-compatible API");$("keyPanel").hidden=st.auth_supported===false||!(st.auth_enabled||s.settings.api_key_enabled);
+ $("endpoint").textContent=st.endpoint||"http://127.0.0.1:"+meta[engine].port+"/v1";const activeAlias=st.catalog?.armed?st.catalog.loaded:(st.alias||st.active_settings?.served_model_name||selectedLocalModel(s)?.api_alias||(engine==="mlx"?"default_model":null));$("apiAlias").textContent=(st.catalog?.armed?(activeAlias?"Active alias: "+activeAlias:"Choose an alias from the Models catalog")+" · ":(activeAlias?"Selected model alias: "+activeAlias+" · ":""))+(st.auth_supported===false?"Native API has no authentication; LAN key required if exposed":st.auth_enabled?"Bearer auth enabled":"OpenAI-compatible API");$("keyPanel").hidden=st.auth_supported===false||!(st.auth_enabled||s.settings.api_key_enabled);
  $("metrics").replaceChildren(metric("Process ID",metrics.pid??st.pid??"—"),metric("Uptime",fmtTime(metrics.uptime_seconds??metrics.uptime??st.uptime_seconds)),engine==="mlx"?metric("Output limit",st.active_settings?.max_tokens??s.settings.max_tokens??"—","Default reply length, not the model context window"):metric("Context",metrics.context??st.active_settings?.ctx_size??st.active_settings?.max_model_len??st.context??s.settings.ctx_size??s.settings.max_model_len??"—"),metric("Process RSS",fmtBytes(metrics.rss_bytes??metrics.memory_bytes??st.rss_bytes),"Measured process footprint, if reported"));
+ if(st.catalog?.armed){$("metrics").append(metric("Model idle TTL",st.catalog.idle_ttl_seconds===0?"Disabled":fmtTime(st.catalog.idle_ttl_seconds)),metric("In-flight requests",st.catalog.inflight??0),metric("Idle time",fmtTime(st.catalog.idle_seconds)));if(st.catalog.detail)$("monitorDetail").textContent=st.catalog.detail;}
  const extra=Object.entries(metrics).filter(([key,val])=>!["pid","uptime_seconds","uptime","context","rss_bytes","memory_bytes"].includes(key)&&typeof val!=="object"&&val!==null);
  for(const [key,val] of extra.slice(0,6))$("metrics").append(metric(readable(key),/bytes$/.test(key)?fmtBytes(val):typeof val==="number"?Number(val.toFixed(2)).toLocaleString():String(val)));
  const modelKey=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id")?.key||"model";
@@ -200,12 +209,13 @@ function renderActions(){
  const invalid=Array.from(document.querySelectorAll("#settingsGroups input,#settingsGroups select")).some(x=>!x.checkValidity());
  $("dirtyBadge").hidden=!dirty;$("revert").disabled=busy||(!dirty&&!invalid);$("save").disabled=busy||uninitialized||!dirty||invalid;
  const transitional=["starting","loading","stopping"].includes(st.status);
- $("start").disabled=busy||uninitialized||invalid||transitional||running||st.installed===false||!s.draft.model;
+ $("start").disabled=busy||uninitialized||invalid||transitional||running||st.installed===false||(!s.draft.model&&!s.draft.model_catalog_enabled);
  $("start").replaceChildren(document.createTextNode(running?"Server running ":"Start server "),Object.assign(document.createElement("span"),{textContent:"›"}));
  $("stop").disabled=busy||(!running&&!(st.status==="failed"||st.status==="error"));
  $("refresh").disabled=busy;
  document.querySelectorAll("button[data-engine]").forEach(x=>x.disabled=busy);
  $("scanModels").disabled=busy; document.querySelectorAll("button.model-use").forEach(x=>x.disabled=busy||x.dataset.modelEligible!=="true");
+ document.querySelectorAll(".model-alias-save,[data-model-alias]").forEach(x=>x.disabled=busy||running);
  updateModelContext();
  $("actionTitle").textContent=invalid?"Fix invalid settings":dirty?"Unsaved configuration":restart?"Restart required":running?"Server configured":"Configuration synced";
  $("actionDetail").textContent=invalid?"Check the bounded values in the settings form.":dirty?"Save settings or apply when starting the server.":restart?"Stop server, then start again to apply saved settings.":"Stored inside the AI Lab workspace.";

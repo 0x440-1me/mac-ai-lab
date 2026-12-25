@@ -14,6 +14,7 @@ from llama_engine import LlamaEngine
 from vllm_engine import VLLMEngine
 from mlx_engine import MLXEngine
 from lan_bridge import LanBridge
+from model_gateway import Aliases, Gateway
 
 WEB=Path(__file__).resolve().parent/"web"
 LOOP="127.0.0.1"
@@ -29,12 +30,47 @@ class Studio:
         self.lan=LanBridge(self.root)
         self.lock=threading.RLock()
         self.engines={"llama":LlamaEngine(self.root,engine_port),"vllm":VLLMEngine(self.root,vllm_port),"mlx":MLXEngine(self.root,mlx_port)}
+        self.aliases={name:Aliases(self.root,name,engine) for name,engine in self.engines.items()}
+        self.gateways={}
     def engine(self,name):
         if not isinstance(name,str) or name not in self.engines:raise ValueError("Choose llama, vllm or mlx")
         return self.engines[name]
     def engine_state(self,name):
-        engine=self.engine(name)
-        return {**engine.state(),"lan":self.lan.status(name,engine.configuration()["settings"].get("lan_enabled",False))}
+        engine=self.engine(name);result=engine.state();gateway=self.gateways.get(name)
+        enabled=engine.configuration()["settings"].get("lan_enabled",False)
+        if not gateway:return {**result,"lan":self.lan.status(name,enabled),"catalog":{"armed":False}}
+        result["lan"]=gateway.lan_status(enabled);result["catalog"]=gateway.status()
+        result["endpoint"]=f"http://{LOOP}:{gateway.settings['port']}/v1"
+        result["auth_enabled"]=bool(gateway.settings.get("api_key_enabled"))
+        result["needs_restart"]=gateway.settings!=result["settings"]
+        if result["status"]=="offline":
+            result.update(status="idle",detail="Gateway is ready; models load on demand.",active_settings=dict(gateway.settings),model=None)
+        return result
+    def assert_lan_available(self,name):
+        if self.lan.server and self.lan.server.alive() and self.lan.owner!=name:
+            raise OSError("Another runtime already owns LAN access. Disable it first.")
+        if any(k!=name and g.remote and g.remote.alive() for k,g in self.gateways.items()):
+            raise OSError("Another runtime already owns LAN access. Disable it first.")
+    def stop(self,name):
+        gateway=self.gateways.pop(name,None)
+        if gateway:gateway.shutdown()
+        self.lan.stop(name);self.engine(name).unload()
+    def config_alias(self,name,settings):
+        eng=self.engine(name);merged={**eng.configuration()["settings"],**settings};result=dict(settings)
+        # Preserve the previous explicit alias before a model selection changes.
+        registry=self.aliases[name];registry.mapping()
+        key="alias" if name=="llama" else "served_model_name" if name=="vllm" else None
+        if key:
+            prior=eng.configuration()["settings"]
+            selected=merged.get("model")
+            value=registry.for_model(selected)
+            # A first local selection inherits the configured compatibility alias
+            # if the user has not already assigned that alias to another model.
+            if value and selected not in registry.saved and (not prior.get("model") or key in settings and settings[key]!=prior.get(key)):
+                try:registry.set(selected,merged[key]);value=merged[key]
+                except ValueError:pass
+            if value:result[key]=value
+        return result
     def state(self):
         return {"csrf":self.token,"root":str(self.root),"model_dir":str(self.dir),"engines":{name:self.engine_state(name) for name in self.engines}}
     def unload(self):
@@ -43,7 +79,7 @@ class Studio:
             try:self.lan.stop()
             except Exception as exc:failures.append("LAN: "+str(exc))
             for name,engine in self.engines.items():
-                try:engine.unload()
+                try:self.stop(name)
                 except Exception as exc:failures.append(name+": "+str(exc))
             if failures:raise OSError("Some managed servers could not stop: "+", ".join(failures))
 
@@ -80,25 +116,32 @@ class Handler(BaseHTTPRequestHandler):
                     if path=="/api/status":return self.response(200,{**self.app.engine_state(name),"csrf":self.app.token})
                     if path=="/api/config":return self.response(200,{**eng.configuration(),"csrf":self.app.token})
                     if path=="/api/logs":return self.response(200,{"logs":eng.logs()})
-                    return self.response(200,{"models":eng.models(query.get("refresh",["0"])[0]=="1"),"model_dir":str(self.app.dir)})
+                    return self.response(200,{"models":self.app.aliases[name].studio_rows(query.get("refresh",["0"])[0]=="1"),"model_dir":str(self.app.dir)})
                 files={"/":("index.html","text/html; charset=utf-8"),"/studio.css":("studio.css","text/css; charset=utf-8"),"/studio.js":("studio.js","text/javascript; charset=utf-8"),"/icon.svg":("icon.svg","image/svg+xml")}
                 if path in files:
                     name,mime=files[path];return self.response(200,(WEB/name).read_bytes(),mime)
             else:
-                if path not in ("/api/config","/api/load","/api/unload","/api/key","/api/lan-key"):return self.response(404,{"error":"Not found"})
+                if path not in ("/api/config","/api/load","/api/unload","/api/key","/api/lan-key","/api/model-alias"):return self.response(404,{"error":"Not found"})
                 if self.headers.get_content_type()!="application/json":raise ValueError("Expected JSON")
                 n=integer(int(self.headers.get("Content-Length","0")),1,MAX_REQUEST,"request length")
                 d=json.loads(self.rfile.read(n))
-                if not isinstance(d,dict) or set(d)-{"engine","settings"}:raise ValueError("Expected engine with optional settings object")
+                if not isinstance(d,dict) or set(d)-({"engine","model","alias"} if path=="/api/model-alias" else {"engine","settings"}):raise ValueError("Expected engine with optional settings object")
                 name=d.get("engine")
                 eng=self.app.engine(name)
                 with self.app.lock:
+                    if path=="/api/model-alias":
+                        if self.app.gateways.get(name) or eng.proc and eng.proc.poll() is None:
+                            raise ValueError("Stop this runtime before changing model aliases")
+                        self.app.aliases[name].set(d.get("model"),d.get("alias"))
+                        if eng.configuration()["settings"].get("model")==d.get("model"):
+                            eng.config(self.app.config_alias(name,{}))
+                        return self.response(200,{"ok":True})
                     if path=="/api/key":return self.response(200,{"key":eng.reveal_key()})
                     if path=="/api/lan-key":
                         if not eng.configuration()["settings"].get("lan_enabled"):raise ValueError("Enable and save LAN access first")
                         return self.response(200,{"key":self.app.lan.reveal_key()})
                     if path=="/api/unload":
-                        self.app.lan.stop(name);eng.unload();return self.response(200,{"ok":True})
+                        self.app.stop(name);return self.response(200,{"ok":True})
                     settings=d.get("settings",{})
                     if not isinstance(settings,dict):raise ValueError("Expected settings object")
                     # Configuration changes must not collide with any other managed engine.
@@ -107,17 +150,40 @@ class Handler(BaseHTTPRequestHandler):
                         if other_name==name:continue
                         other_settings=other.configuration()["settings"]
                         state=other.state()
-                        if port==other_settings["port"] or state.get("active_settings") and port==state["active_settings"]["port"]:raise ValueError("Port belongs to "+other_name+" (configured or running)")
+                        other_gateway=self.app.gateways.get(other_name)
+                        if port==other_settings["port"] or state.get("active_settings") and port==state["active_settings"]["port"] or other_gateway and port==other_gateway.settings["port"]:raise ValueError("Port belongs to "+other_name+" (configured or running)")
+                    settings=self.app.config_alias(name,settings)
+                    gateway=self.app.gateways.get(name)
                     if path=="/api/load":
-                        eng.load(settings);self.app.lan.start(name,eng);return self.response(200,{"ok":True})
+                        if gateway:raise ValueError("Gateway is already running; stop before applying changed settings")
+                        merged=eng.validate(settings,eng.configuration()['settings'])
+                        if merged.get("lan_enabled"):self.app.assert_lan_available(name)
+                        if merged.get("model_catalog_enabled"):
+                            if eng.proc and eng.proc.poll() is None:raise ValueError("Stop model before starting managed catalog")
+                            if not eng.state()["installed"]:raise ValueError("Runtime is not installed")
+                            eng.config(merged);gateway=Gateway(self.app.root,name,eng,self.app.aliases[name],merged)
+                            try:gateway.start(merged.get("lan_enabled"))
+                            except BaseException:gateway.shutdown();raise
+                            self.app.gateways[name]=gateway
+                        else:
+                            eng.load(settings);self.app.lan.start(name,eng)
+                        return self.response(200,{"ok":True})
                     eng.config(settings)
                     saved=eng.configuration()["settings"]
+                    if gateway:
+                        if gateway.settings["idle_ttl_minutes"]!=saved["idle_ttl_minutes"]:
+                            gateway.set_ttl(saved["idle_ttl_minutes"])
+                        if not saved.get("lan_enabled"):
+                            gateway.set_lan(False)
+                        elif gateway.settings["port"]==saved["port"]:
+                            self.app.assert_lan_available(name);gateway.set_lan(True)
+                        return self.response(200,{"ok":True,"settings":saved})
                     if not saved.get("lan_enabled"):
                         self.app.lan.stop(name)
                         with eng.lock:
                             if eng.active_settings:eng.active_settings["lan_enabled"]=False
                     elif eng.active_settings and eng.active_settings["port"]==saved["port"]:
-                        self.app.lan.start(name,eng,enabled=True)
+                        self.app.assert_lan_available(name);self.app.lan.start(name,eng,enabled=True)
                         with eng.lock:
                             if eng.active_settings:eng.active_settings["lan_enabled"]=True
                     return self.response(200,{"ok":True,"settings":saved})

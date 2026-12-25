@@ -128,20 +128,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length",str(len(raw)));self.send_header("Cache-Control","no-store");self.send_header("Connection","close")
         if code==401:self.send_header("WWW-Authenticate","Bearer")
         self.end_headers();self.wfile.write(raw)
+    def json_response(self,code,data):
+        raw=json.dumps(data,ensure_ascii=False,allow_nan=False).encode()
+        self.send_response(code);self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(raw)));self.send_header("Cache-Control","no-store");self.send_header("Connection","close")
+        self.end_headers();self.wfile.write(raw)
     def dispatch(self):
         srv=self.server
+        manager=getattr(srv,"gateway",None);reserved=False;certain=True
         try:
             if not srv.alive():self.reply(503,"LAN model is no longer running");return
             if not srv.allowed_peer(self.client_address[0]):self.reply(403,"Client is not an approved LAN peer");return
-            if self.headers.get_all("Host")!=[srv.host] or self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")=="cross-site":
-                self.reply(403,"Use a trusted direct LAN API client");return
+            host=self.headers.get_all("Host")
+            if not (srv.allowed_host(host) if manager else host==[srv.host]) or self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")=="cross-site":
+                self.reply(403,"Use a trusted direct API client");return
             auth=self.headers.get_all("Authorization") or []
-            expected="Bearer "+read_key(srv.keyfile)
-            if len(auth)!=1 or not auth[0].isascii() or not hmac.compare_digest(auth[0],expected):
-                self.reply(401,"Valid LAN API key required");return
-            if (self.command=="GET" and self.path not in GET) or (self.command=="POST" and self.path not in POST):
+            key=srv.expected_key() if manager else read_key(srv.keyfile)
+            if key is not None and (len(auth)!=1 or not auth[0].isascii() or not hmac.compare_digest(auth[0],"Bearer "+key)):
+                self.reply(401,"Valid API key required");return
+            get_paths=GET|({"/health","/metrics"} if manager and srv.local else set())
+            post_paths=POST|({"/v1/models/load","/v1/models/unload"} if manager else set())
+            if (self.command=="GET" and self.path not in get_paths) or (self.command=="POST" and self.path not in post_paths):
                 self.reply(404,"Only supported inference /v1 endpoints are available");return
-            data=None
+            data=None;payload=None
             if self.command=="POST":
                 lengths=self.headers.get_all("Content-Length") or []
                 if len(lengths)!=1 or self.headers.get("Transfer-Encoding") or not lengths[0].isdigit():
@@ -154,41 +163,89 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 try:payload=json.loads(data,object_pairs_hook=unique_object)
                 except (ValueError,UnicodeError,RecursionError):self.reply(400,"Invalid JSON");return
                 if not isinstance(payload,dict):self.reply(400,"Expected request object");return
-                if payload.get("model",srv.model)!=srv.model or any(k in payload for k in ("adapter","adapters","adapter_path","model_path","tokenizer","tokenizer_path","lora","lora_path","trust_remote_code")):
-                    self.reply(400,"Only the loaded model alias is available over LAN");return
-                if unsafe_media(payload):self.reply(400,"LAN media must be embedded; remote or local file URLs are not allowed");return
+                if (not manager and payload.get("model",srv.model)!=srv.model) or any(k in payload for k in ("adapter","adapters","adapter_path","model_path","tokenizer","tokenizer_path","lora","lora_path","trust_remote_code")):
+                    self.reply(400,"Only permitted installed model aliases are available");return
+                if unsafe_media(payload):self.reply(400,"Media must be embedded; remote or local file URLs are not allowed");return
                 try:data=json.dumps(payload,allow_nan=False,ensure_ascii=True,separators=(",",":")).encode()
                 except (ValueError,RecursionError):self.reply(400,"Invalid JSON values");return
             elif self.headers.get("Content-Length") not in (None,"0") or self.headers.get("Transfer-Encoding"):
                 self.reply(400,"Unexpected GET body");return
-            if not srv.alive():self.reply(503,"LAN model stopped");return
-            # Never forward the LAN credential to the engine. If enabled, use the
-            # genuine managed loopback engine's own active key, held in memory.
+            if not srv.alive():self.reply(503,"Managed API stopped");return
+            upstream_port=None;upstream_key=None;public_alias=None
+            if manager:
+                from model_gateway import Busy,Unavailable
+                if self.path=="/v1/models":return self.json_response(200,{"object":"list","data":manager.catalog()})
+                if self.path=="/health":return self.json_response(200,{"status":"ok","loaded":bool(manager.model)})
+                try:
+                    if self.path in ("/v1/models/load","/v1/models/unload"):
+                        allowed={"model","ttl"} if self.path.endswith("/load") else {"model"}
+                        if set(payload)-allowed or not isinstance(payload.get("model"),str):raise ValueError("Expected model alias and optional ttl on load")
+                        alias=manager.load(payload["model"],payload.get("ttl")) if self.path.endswith("/load") else manager.unload_model(payload["model"])
+                        return self.json_response(200,{"model":alias,"status":"loaded" if self.path.endswith("/load") else "unloaded"})
+                    if self.path=="/metrics":
+                        # Local read-only metrics do not keep a model resident or start it.
+                        with manager.lock:
+                            proc=manager.engine.proc
+                            if not manager.model or proc is None or proc.poll() is not None:return self.json_response(200,{})
+                            upstream_port=manager.engine.backend_port
+                            upstream_key=getattr(manager.engine,"key",None) or getattr(manager.engine,"active_key",None)
+                    else:
+                        upstream_port,upstream_key,native,public_alias=manager.reserve(payload.get("model"),payload.pop("ttl",None))
+                        reserved=True
+                        payload["model"]=native
+                        data=json.dumps(payload,allow_nan=False,ensure_ascii=True,separators=(",",":")).encode()
+                except Busy:self.reply(409,"A model is busy; retry later or stop it in Studio");return
+                except Unavailable:self.reply(503,"Managed model unavailable; see Studio logs");return
+                except (ValueError,OSError,RuntimeError):self.reply(400,"Unable to select requested model or TTL; see Studio");return
+            else:
+                upstream_port=srv.upstream_port;upstream_key=srv.upstream_key
             headers={"Accept":"application/json, text/event-stream","Connection":"close"}
-            if srv.upstream_key:headers["Authorization"]="Bearer "+srv.upstream_key
+            if upstream_key:headers["Authorization"]="Bearer "+upstream_key
             if data is not None:headers["Content-Type"]="application/json"
-            conn=http.client.HTTPConnection(LOOP,srv.upstream_port,timeout=900)
-            sent=False
-            upstream_socket=None
+            conn=http.client.HTTPConnection(LOOP,upstream_port,timeout=900)
+            sent=False;upstream_socket=None
             try:
-                conn.connect()
-                upstream_socket=conn.sock
+                conn.connect();upstream_socket=conn.sock
                 with srv.connections_lock:
                     if not srv.alive():return
                     srv.upstreams.add(upstream_socket)
+                if reserved:certain=False
                 conn.request(self.command,self.path,body=data,headers=headers)
                 r=conn.getresponse()
-                if not srv.alive():return
                 if 300<=r.status<=399:self.reply(502,"Unexpected backend redirect");return
-                self.send_response(r.status)
-                self.send_header("Content-Type",r.getheader("Content-Type","application/json"))
+                if manager and r.status>=400:
+                    r.read();certain=True
+                    self.reply(r.status,"Model server rejected this request; inspect local Studio log for details");return
+                mime=r.getheader("Content-Type","application/json")
+                if manager and public_alias and "json" in mime and "event-stream" not in mime:
+                    raw=r.read();certain=True
+                    try:
+                        result=json.loads(raw)
+                        if isinstance(result,dict) and "model" in result:result["model"]=public_alias
+                        return self.json_response(r.status,result)
+                    except (ValueError,TypeError):self.reply(502,"Invalid model server response");return
+                if not srv.alive():return
+                self.send_response(r.status);self.send_header("Content-Type",mime)
                 n=r.getheader("Content-Length")
-                if n is not None and n.isdigit() and not r.getheader("Transfer-Encoding"):self.send_header("Content-Length",n)
+                if n is not None and n.isdigit() and not r.getheader("Transfer-Encoding") and not (manager and public_alias):
+                    self.send_header("Content-Length",n)
                 self.send_header("Cache-Control","no-store");self.send_header("Connection","close");self.end_headers();sent=True
+                client_alive=True
                 while srv.alive():
-                    chunk=r.read1(16384)
-                    if not chunk or not srv.alive():break
-                    self.wfile.write(chunk);self.wfile.flush()
+                    chunk=r.readline(1024*1024) if manager and public_alias and "event-stream" in mime else r.read1(16384)
+                    if not chunk:certain=True;break
+                    if manager and public_alias and chunk.startswith(b"data:") and b"[DONE]" not in chunk:
+                        try:
+                            event=json.loads(chunk[5:])
+                            if isinstance(event,dict) and "model" in event:
+                                event["model"]=public_alias;chunk=b"data: "+json.dumps(event,ensure_ascii=True,separators=(",",":")).encode()+b"\n"
+                        except (ValueError,TypeError):pass
+                    if client_alive:
+                        try:self.wfile.write(chunk);self.wfile.flush()
+                        except OSError:client_alive=False
+                    # Drain the upstream to completion after client cancellation;
+                    # backend may keep generating after the client disconnects.
+                    if not manager and not client_alive:break
             except (OSError,http.client.HTTPException,ValueError):
                 if not sent:
                     with contextlib.suppress(OSError):self.reply(503,"Managed local inference server unavailable")
@@ -196,7 +253,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with srv.connections_lock:srv.upstreams.discard(upstream_socket)
                 conn.close()
         except (OSError,ValueError,RuntimeError):
-            with contextlib.suppress(OSError):self.reply(503,"LAN bridge unavailable")
+            with contextlib.suppress(OSError):self.reply(503,"API gateway unavailable")
+        finally:
+            if reserved:manager.release(certain)
     def do_GET(self):self.dispatch()
     def do_POST(self):self.dispatch()
     def do_OPTIONS(self):self.reply(405,"Use an OpenAI-compatible API client")

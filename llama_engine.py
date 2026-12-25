@@ -96,6 +96,8 @@ FIELDS = [
     num("Sampling defaults","n_predict","Maximum output tokens",-1,-1,1048576,"-1 lets the server use its normal limit; requests can supply their own."),
     num("Endpoint & diagnostics","port","API port",8080,1024,65535,"Mac loopback; when LAN is enabled, both use this same port. Changes require restart."),
     toggle("Endpoint & diagnostics","lan_enabled","Expose to LAN",False,"Trusted private network only. A separate LAN API key is always required; save to enable on the active API port, or start the model. Save off to close access immediately."),
+    toggle("Endpoint & diagnostics","model_catalog_enabled","On-demand model catalog",False,"Start a managed local API gateway. Its installed model catalog remains available while weights are unloaded; requires restart."),
+    num("Endpoint & diagnostics","idle_ttl_minutes","Idle model TTL (minutes)",15,0,1440,"0 keeps weights loaded; 1–1440 minutes since inference completes. No idle unload while requests are active.",visible_if={"model_catalog_enabled":True}),
     toggle("Endpoint & diagnostics","api_key_enabled","Require API key",False,"Generated locally; clients send it as a Bearer token."),
     num("Endpoint & diagnostics","timeout","Server timeout (seconds)",3600,5,86400,"HTTP read/write timeout.",advanced=True),
     num("Endpoint & diagnostics","threads_http","HTTP threads",-1,-1,256,"-1 lets llama.cpp determine HTTP worker count.",advanced=True),
@@ -160,7 +162,7 @@ class LlamaEngine:
         self.lock=threading.RLock();self.catalog_lock=threading.Lock()
         self.cached_rows=[];self.header_cache={};self.catalog_stamp=-1e9
         self.defaults={f["key"]:f["default"] for f in FIELDS};self.defaults["port"]=port
-        self.settings=dict(self.defaults);self.active_settings=None;self.proc=None;self.model=None;self.started=None;self.key=None;self.config_error=""
+        self.settings=dict(self.defaults);self.active_settings=None;self.backend_port=None;self.proc=None;self.model=None;self.started=None;self.key=None;self.config_error=""
         if self.file.is_file() and not self.file.is_symlink():
             try:self.settings=self.validate(json.loads(self.file.read_text()),base=self.defaults)
             except (ValueError,OSError,TypeError):self.config_error="Stored settings are incompatible; defaults restored in memory. Save to replace them."
@@ -321,7 +323,7 @@ class LlamaEngine:
                 except (OSError,http.client.HTTPException):pass
             return result
     def http(self,v,path):
-        conn=http.client.HTTPConnection(LOOP,v["port"],timeout=.45)
+        conn=http.client.HTTPConnection(LOOP,self.backend_port or v["port"],timeout=.45)
         try:
             headers={"Authorization":"Bearer "+self.key} if self.key and v["api_key_enabled"] else {}
             conn.request("GET",path,headers=headers)
@@ -344,8 +346,8 @@ class LlamaEngine:
                 p.terminate()
                 try:p.wait(timeout=8)
                 except subprocess.TimeoutExpired:p.kill();p.wait(timeout=4)
-            self.proc=None;self.model=None;self.active_settings=None;self.started=None;self.key=None
-    def load(self,d):
+            self.proc=None;self.model=None;self.active_settings=None;self.backend_port=None;self.started=None;self.key=None
+    def load(self,d,*,internal_port=None,persist=True):
         with self.lock:
             v=self.validate(d);self.validate_selection(v)
             if not self.bin.is_file() or not contained(self.bin,self.root) or not os.access(self.bin,os.X_OK):raise ValueError("llama.cpp is not installed. Run ./install.sh llama.")
@@ -353,17 +355,18 @@ class LlamaEngine:
                 if self.active_settings==v:return self.state()
                 raise ValueError("Server already running; stop before applying changed settings")
             current_port=self.active_settings["port"] if self.active_settings and self.proc and self.proc.poll() is None else None
-            if v["port"]!=current_port:
+            listen_port=internal_port or v["port"]
+            if listen_port!=current_port:
                 with socket.socket() as sock:
                     sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-                    try:sock.bind((LOOP,v["port"]))
+                    try:sock.bind((LOOP,listen_port))
                     except OSError:raise ValueError("API port is busy; no process was stopped")
-            args=self.args(v)
+            args=self.args({**v,"port":listen_port})
             # Save only validated choices; stop our prior process only after validation and port preflight.
-            self.config(v)
+            if persist:self.config(v)
             self.unload()
             self.key=self.get_key() if v["api_key_enabled"] else None
             if self.log.is_symlink():raise ValueError("Unexpected log symlink")
             with self.log.open("wb") as out:self.proc=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,env=self.process_env(),cwd=self.root)
-            self.active_settings=dict(v);self.model=v["model"];self.started=time.monotonic()
+            self.active_settings=dict(v);self.backend_port=listen_port;self.model=v["model"];self.started=time.monotonic()
             return self.state()

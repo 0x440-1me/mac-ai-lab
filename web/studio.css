@@ -24,3 +24,6 @@
 .brand-mark{display:block;object-fit:contain;background:none;border-radius:9px;overflow:hidden}.host-note{margin-top:6px;color:#809387;border-top:1px solid #e7eee5;padding-top:6px}
 
 .field .model-context-hint{margin-top:8px;color:#587761}.field .model-max-action{margin-top:7px;padding:6px 10px}
+
+.model-alias-form{display:flex;align-items:end;gap:8px;margin-top:9px;flex-wrap:wrap}.model-alias-label{font-size:10px;color:#55755e;display:flex;flex-direction:column;gap:3px;min-width:120px;max-width:100%;flex:1}.model-alias-label input{width:100%;min-width:0;padding:6px 9px}.model-alias-save{white-space:nowrap}
+.status.idle{color:#41744d;background:#edf5eb}.monitor-orb.idle{background:#8cb98d}

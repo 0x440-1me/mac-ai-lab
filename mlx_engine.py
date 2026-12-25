@@ -31,6 +31,8 @@ FIELDS=[
     field("Memory & batching","quantized_kv_start","KV quantization start","integer",5000,"Token position where quantization begins; applies only with KV bits set.",min=0,max=65536,step=1,visible_if={"kv_bits":["4","8"]}),
     field("Endpoint","port","API port","integer",PORT,"Mac loopback; when LAN is enabled, both use this same port. Changes require restart.",min=1024,max=65535,step=1),
     field("Endpoint","lan_enabled","Expose to LAN","boolean",False,"Trusted private network only. A separate LAN API key is always required; save to enable on the active API port, or start the model. Save off to close access immediately."),
+    field("Endpoint","model_catalog_enabled","On-demand model catalog","boolean",False,"Start a managed local API gateway. Its installed model catalog remains available while weights are unloaded; requires restart."),
+    field("Endpoint","idle_ttl_minutes","Idle model TTL (minutes)","integer",15,"0 keeps weights loaded; 1–1440 minutes since inference completes. No idle unload while requests are active.",min=0,max=1440,step=1,visible_if={"model_catalog_enabled":True}),
 ]
 DEFAULTS={f["key"]:f["default"] for f in FIELDS}
 PRESETS=[
@@ -55,7 +57,7 @@ class MLXEngine:
                 self.settings=self.validate(json.loads(self.pref.read_text(encoding="utf-8")),self.settings)
         self.lock=threading.RLock(); self.catalog_lock=threading.Lock()
         self.cached_rows=[]; self.catalog_stamp=-1e9
-        self.proc=None;self.active_settings=None;self.started=None;self.last_ready=False
+        self.proc=None;self.active_settings=None;self.backend_port=None;self.started=None;self.last_ready=False
 
     def model_path(self,name):
         if not isinstance(name,str) or not name or Path(name).is_absolute() or "\\" in name or any(ord(c)<32 or ord(c)==127 for c in name):
@@ -179,23 +181,24 @@ class MLXEngine:
                    PATH=os.pathsep.join((str(self.bin.resolve().parent),str(self.root/"bin"),"/usr/bin","/bin","/usr/sbin","/sbin")))
         return env
 
-    def load(self,d=None):
+    def load(self,d=None,*,internal_port=None,persist=True):
         with self.lock:
-            if d:self.config(d)
-            s=dict(self.settings)
+            s=self.validate(d or {},self.settings)
+            listen_port=internal_port or s["port"]
             if self.proc is not None and self.proc.poll() is None: raise ValueError("MLX is already running; stop it before applying settings")
-            args=self.command(s)
+            args=self.command({**s,"port":listen_port})
             if not self.bin.is_file() or not os.access(self.bin,os.X_OK) or not inside(self.bin,self.root):
                 raise ValueError("MLX-LM is not installed; run ./install.sh mlx")
             with socket.socket() as sock:
                 sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-                try:sock.bind((LOOP,s["port"]))
+                try:sock.bind((LOOP,listen_port))
                 except OSError:raise ValueError("API port is already in use; no external process was stopped")
             if self.log.is_symlink() or not inside(self.log,self.root/"logs"):raise ValueError("Unsafe MLX log path")
             env=self.environment(s)
+            if persist:self.config(s)
             with self.log.open("wb") as out:
                 self.proc=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,env=env,start_new_session=True)
-            self.active_settings=s;self.started=time.monotonic();self.last_ready=False
+            self.active_settings=s;self.backend_port=listen_port;self.started=time.monotonic();self.last_ready=False
 
     def unload(self):
         with self.lock:
@@ -208,7 +211,7 @@ class MLXEngine:
                     try:os.killpg(p.pid,signal.SIGKILL)
                     except ProcessLookupError:pass
                     p.wait(timeout=4)
-            self.proc=None;self.active_settings=None;self.started=None;self.last_ready=False
+            self.proc=None;self.active_settings=None;self.backend_port=None;self.started=None;self.last_ready=False
 
     def reveal_key(self):
         # Upstream mlx_lm.server has no native authentication option.
@@ -220,7 +223,7 @@ class MLXEngine:
             f.seek(max(0,self.log.stat().st_size-24000));return f.read(24000).decode(errors="replace")
 
     def _health(self):
-        conn=http.client.HTTPConnection(LOOP,self.active_settings["port"],timeout=.6)
+        conn=http.client.HTTPConnection(LOOP,getattr(self,"backend_port",None) or self.active_settings["port"],timeout=.6)
         try:
             conn.request("GET","/health");r=conn.getresponse();return r.status==200
         except (OSError,http.client.HTTPException):return False
