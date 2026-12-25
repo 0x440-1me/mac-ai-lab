@@ -2,7 +2,7 @@
 
 Ribbon Runtime Studio runs on your Mac and renders the same no-chat dashboard on your Windows PC. The Windows viewer does not run the model, maintain a copy of its settings, or expose a new HTTP server. It opens the Mac's existing dashboard through an SSH local forward, so all models/configuration/start/stop actions still happen on the Mac.
 
-**No LAN/public dashboard bind, router port forward, web proxy, or shared password is needed.** The dashboard and each inference server stay on Mac loopback. SSH is the only remote connection. Do not expose the individual engine APIs: MLX-LM has no native API authentication and upstream can accept per-request model choices; vLLM authentication covers only selected native routes. Keep those endpoints for trusted local clients on the Mac.
+**No LAN/public dashboard bind, router port forward, web proxy, or shared password is needed.** The dashboard and each native inference server stay on Mac loopback. SSH is optional for remote dashboard control. For inference clients on a trusted LAN, use the separate authenticated inference-only bridge from the runtime Endpoint settings (see README), never the individual native engine APIs. MLX-LM has no native API authentication, and vLLM authentication covers only selected native routes.
 
 ## Optional SSH setup during installation
 

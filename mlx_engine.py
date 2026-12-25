@@ -29,7 +29,8 @@ FIELDS=[
     field("Memory & batching","kv_bits","KV cache precision","select","none","4/8-bit quantized KV saves memory but disables batching and may change quality. Use a smaller prefill step.",options=["none","4","8"]),
     field("Memory & batching","kv_group_size","KV group size","integer",64,"32, 64 or 128. Applies only when KV quantization is enabled.",min=32,max=128,step=32,visible_if={"kv_bits":["4","8"]}),
     field("Memory & batching","quantized_kv_start","KV quantization start","integer",5000,"Token position where quantization begins; applies only with KV bits set.",min=0,max=65536,step=1,visible_if={"kv_bits":["4","8"]}),
-    field("Endpoint","port","Loopback API port","integer",PORT,"Native MLX server has no authentication. Use trusted local clients only; do not publish this address.",min=1024,max=65535,step=1)
+    field("Endpoint","port","API port","integer",PORT,"Mac loopback; when LAN is enabled, both use this same port. Changes require restart.",min=1024,max=65535,step=1),
+    field("Endpoint","lan_enabled","Expose to LAN","boolean",False,"Trusted private network only. A separate LAN API key is always required; save to enable on the active API port, or start the model. Save off to close access immediately."),
 ]
 DEFAULTS={f["key"]:f["default"] for f in FIELDS}
 PRESETS=[

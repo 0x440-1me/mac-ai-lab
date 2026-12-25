@@ -28,7 +28,8 @@ FIELDS = [
     field("Memory & batching","dtype","Compute dtype","select","auto","Auto follows model configuration; explicit precision must be supported by the model.",options=["auto","float16","bfloat16"]),
     field("Agent support","tool_call_parser","Tool-call parser","select","none","Enable only when the specific model uses this tool format.",options=["none","qwen3_coder","hermes"]),
     field("Agent support","reasoning_parser","Reasoning parser","select","none","Use the supported model-specific reasoning format.",options=["none","qwen3"]),
-    field("Endpoint","port","Loopback API port","integer",PORT,"Always 127.0.0.1; never discoverable via LAN.",min=1024,max=65535,step=1),
+    field("Endpoint","port","API port","integer",PORT,"Mac loopback; when LAN is enabled, both use this same port. Changes require restart.",min=1024,max=65535,step=1),
+    field("Endpoint","lan_enabled","Expose to LAN","boolean",False,"Trusted private network only. A separate LAN API key is always required; save to enable on the active API port, or start the model. Save off to close access immediately."),
     field("Endpoint","api_key_enabled","Protect OpenAI API","boolean",True,"Generated local secret protects upstream OpenAI API routes only; some diagnostic/native routes remain unauthenticated. Never expose or forward the listener."),
 ]
 DEFAULTS={f["key"]:f["default"] for f in FIELDS}

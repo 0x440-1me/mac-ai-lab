@@ -109,7 +109,7 @@ function renderView(){
 function setView(v){if(!["settings","models","logs"].includes(v))return;view=v;renderView();$("mainScroll").scrollTop=0;closeSidebar();if(v==="logs")loadLogs();}
 function closeSidebar(){$("sidebar").classList.remove("visible");$("mobileNav").setAttribute("aria-expanded","false");}
 async function selectEngine(target){
-  if(target===engine||busy)return;engine=target;seq++;revealedKey=null;$("keyValue").hidden=true;$("apiKey").textContent="";$("revealKey").textContent="Reveal API key";closeSidebar();tell("");
+  if(target===engine||busy)return;engine=target;seq++;revealedKey=null;$("lanKey").textContent="";$("lanKeyValue").hidden=true;$("revealLanKey").textContent="Reveal LAN API key";$("keyValue").hidden=true;$("apiKey").textContent="";$("revealKey").textContent="Reveal API key";closeSidebar();tell("");
   renderAll();
   busy=true;renderActions();try{await readAll(target);}catch(e){tell(e.message);}finally{busy=false;renderActions();await loadLogs(true);}
 }
@@ -184,6 +184,7 @@ function renderStatus(){
  $("engineBadge").className="status "+status;$("engineBadge").lastElementChild.textContent=nice;
  $("monitorBadge").textContent=nice;$("monitorOrb").className="monitor-orb "+status;$("monitorStatus").textContent=nice;$("monitorDetail").textContent=st.detail||(st.installed===false?"Install with ./install.sh "+engine+".":!running?"Server is not running.":"Managed local process.");
  $("heroModel").textContent=running?(st.model||st.active_settings?.model||"No model loaded"):(s.draft.model?"Selected: "+s.draft.model:"No model selected");$("heroModel").title=$("heroModel").textContent;
+ const lan=st.lan||{};if(!lan.enabled){$("lanKey").textContent="";$("lanKeyValue").hidden=true;$("revealLanKey").textContent="Reveal LAN API key";}$("lanPanel").hidden=!(lan.active||lan.enabled);$("revealLanKey").disabled=!lan.enabled;$("lanEndpoint").textContent=lan.endpoint||"Available when server starts";$("copyLanEndpoint").disabled=!lan.endpoint;$("hostNote").textContent=lan.detail||(lan.active?"Direct LAN is active for this runtime.":"Mac-local inference endpoint.");
  $("endpoint").textContent=st.endpoint||"http://127.0.0.1:"+meta[engine].port+"/v1";$("apiAlias").textContent=(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name||engine==="mlx"?"Model alias: "+(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name||"default_model")+" · ":"")+(st.auth_supported===false?"Native API has no authentication; loopback only":st.auth_enabled?"Bearer auth enabled":"OpenAI-compatible API");$("keyPanel").hidden=st.auth_supported===false||!(st.auth_enabled||s.settings.api_key_enabled);
  $("metrics").replaceChildren(metric("Process ID",metrics.pid??st.pid??"—"),metric("Uptime",fmtTime(metrics.uptime_seconds??metrics.uptime??st.uptime_seconds)),engine==="mlx"?metric("Output limit",st.active_settings?.max_tokens??s.settings.max_tokens??"—","Default reply length, not the model context window"):metric("Context",metrics.context??st.active_settings?.ctx_size??st.active_settings?.max_model_len??st.context??s.settings.ctx_size??s.settings.max_model_len??"—"),metric("Process RSS",fmtBytes(metrics.rss_bytes??metrics.memory_bytes??st.rss_bytes),"Measured process footprint, if reported"));
  const extra=Object.entries(metrics).filter(([key,val])=>!["pid","uptime_seconds","uptime","context","rss_bytes","memory_bytes"].includes(key)&&typeof val!=="object"&&val!==null);
@@ -239,6 +240,13 @@ $("revert").addEventListener("click",()=>{current().draft={...current().settings
 $("settingsSearch").addEventListener("input",renderSettings);$("expandAdvanced").addEventListener("click",()=>{showAdvanced=!showAdvanced;renderSettings();});$("modelSearch").addEventListener("input",renderModels);$("modelFilter").addEventListener("change",renderModels);
 $("refreshLogs").addEventListener("click",()=>loadLogs());$("copyLogs").addEventListener("click",()=>copy(logText));
 $("copyEndpoint").addEventListener("click",()=>copy($("endpoint").textContent));
+$("copyLanEndpoint").addEventListener("click",()=>{if(!$("copyLanEndpoint").disabled)copy($("lanEndpoint").textContent);});
+$("revealLanKey").addEventListener("click",async()=>{
+ const value=$("lanKeyValue"),key=$("lanKey"),button=$("revealLanKey");
+ if(!value.hidden){key.textContent="";value.hidden=true;button.textContent="Reveal LAN API key";return;}
+ const target=engine;try{const j=await api("lan-key",null,{engine:target});if(engine!==target)return;key.textContent=String(j.key||"");value.hidden=!key.textContent;button.textContent="Hide LAN API key";}catch(e){tell(e.message);}
+});
+$("copyLanKey").addEventListener("click",()=>{if($("lanKey").textContent)copy($("lanKey").textContent);});
 $("revealKey").addEventListener("click",reveal);$("copyKey").addEventListener("click",()=>{if(revealedKey)copy(revealedKey);});
 window.addEventListener("beforeunload",e=>{if(Object.values(stores).some(s=>!equal(s.settings,s.draft))){e.preventDefault();e.returnValue="";}});
 async function init(){renderAll();await refresh();await poll();setInterval(poll,2500);}

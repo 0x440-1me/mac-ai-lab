@@ -13,6 +13,7 @@ from gguf_catalog import card, integer
 from llama_engine import LlamaEngine
 from vllm_engine import VLLMEngine
 from mlx_engine import MLXEngine
+from lan_bridge import LanBridge
 
 WEB=Path(__file__).resolve().parent/"web"
 LOOP="127.0.0.1"
@@ -25,16 +26,22 @@ class Studio:
         self.root=Path(root).resolve()
         self.dir=self.root/"models"
         self.token=secrets.token_urlsafe(32)
+        self.lan=LanBridge(self.root)
         self.lock=threading.RLock()
         self.engines={"llama":LlamaEngine(self.root,engine_port),"vllm":VLLMEngine(self.root,vllm_port),"mlx":MLXEngine(self.root,mlx_port)}
     def engine(self,name):
         if not isinstance(name,str) or name not in self.engines:raise ValueError("Choose llama, vllm or mlx")
         return self.engines[name]
+    def engine_state(self,name):
+        engine=self.engine(name)
+        return {**engine.state(),"lan":self.lan.status(name,engine.configuration()["settings"].get("lan_enabled",False))}
     def state(self):
-        return {"csrf":self.token,"root":str(self.root),"model_dir":str(self.dir),"engines":{name:e.state() for name,e in self.engines.items()}}
+        return {"csrf":self.token,"root":str(self.root),"model_dir":str(self.dir),"engines":{name:self.engine_state(name) for name in self.engines}}
     def unload(self):
         with self.lock:
             failures=[]
+            try:self.lan.stop()
+            except Exception as exc:failures.append("LAN: "+str(exc))
             for name,engine in self.engines.items():
                 try:engine.unload()
                 except Exception as exc:failures.append(name+": "+str(exc))
@@ -69,8 +76,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path=="/api/state":return self.response(200,self.app.state())
                 if path in ("/api/status","/api/config","/api/logs","/api/models"):
                     query=parse_qs(u.query,max_num_fields=8)
-                    eng=self.app.engine(query.get("engine",["llama"])[0])
-                    if path=="/api/status":return self.response(200,{**eng.state(),"csrf":self.app.token})
+                    name=query.get("engine",["llama"])[0];eng=self.app.engine(name)
+                    if path=="/api/status":return self.response(200,{**self.app.engine_state(name),"csrf":self.app.token})
                     if path=="/api/config":return self.response(200,{**eng.configuration(),"csrf":self.app.token})
                     if path=="/api/logs":return self.response(200,{"logs":eng.logs()})
                     return self.response(200,{"models":eng.models(query.get("refresh",["0"])[0]=="1"),"model_dir":str(self.app.dir)})
@@ -78,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path in files:
                     name,mime=files[path];return self.response(200,(WEB/name).read_bytes(),mime)
             else:
-                if path not in ("/api/config","/api/load","/api/unload","/api/key"):return self.response(404,{"error":"Not found"})
+                if path not in ("/api/config","/api/load","/api/unload","/api/key","/api/lan-key"):return self.response(404,{"error":"Not found"})
                 if self.headers.get_content_type()!="application/json":raise ValueError("Expected JSON")
                 n=integer(int(self.headers.get("Content-Length","0")),1,MAX_REQUEST,"request length")
                 d=json.loads(self.rfile.read(n))
@@ -87,8 +94,11 @@ class Handler(BaseHTTPRequestHandler):
                 eng=self.app.engine(name)
                 with self.app.lock:
                     if path=="/api/key":return self.response(200,{"key":eng.reveal_key()})
+                    if path=="/api/lan-key":
+                        if not eng.configuration()["settings"].get("lan_enabled"):raise ValueError("Enable and save LAN access first")
+                        return self.response(200,{"key":self.app.lan.reveal_key()})
                     if path=="/api/unload":
-                        eng.unload();return self.response(200,{"ok":True})
+                        self.app.lan.stop(name);eng.unload();return self.response(200,{"ok":True})
                     settings=d.get("settings",{})
                     if not isinstance(settings,dict):raise ValueError("Expected settings object")
                     # Configuration changes must not collide with any other managed engine.
@@ -98,8 +108,19 @@ class Handler(BaseHTTPRequestHandler):
                         other_settings=other.configuration()["settings"]
                         state=other.state()
                         if port==other_settings["port"] or state.get("active_settings") and port==state["active_settings"]["port"]:raise ValueError("Port belongs to "+other_name+" (configured or running)")
-                    if path=="/api/load":eng.load(settings);return self.response(200,{"ok":True})
-                    eng.config(settings);return self.response(200,{"ok":True,"settings":eng.configuration()["settings"]})
+                    if path=="/api/load":
+                        eng.load(settings);self.app.lan.start(name,eng);return self.response(200,{"ok":True})
+                    eng.config(settings)
+                    saved=eng.configuration()["settings"]
+                    if not saved.get("lan_enabled"):
+                        self.app.lan.stop(name)
+                        with eng.lock:
+                            if eng.active_settings:eng.active_settings["lan_enabled"]=False
+                    elif eng.active_settings and eng.active_settings["port"]==saved["port"]:
+                        self.app.lan.start(name,eng,enabled=True)
+                        with eng.lock:
+                            if eng.active_settings:eng.active_settings["lan_enabled"]=True
+                    return self.response(200,{"ok":True,"settings":saved})
             return self.response(404,{"error":"Not found"})
         except PermissionError as e:return self.response(403,{"error":str(e)})
         except FileNotFoundError as e:return self.response(404,{"error":str(e)})
