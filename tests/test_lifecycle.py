@@ -26,6 +26,27 @@ class LifecycleTest(unittest.TestCase):
     def initialize(self):
         proc = self.cli("install.sh", "--studio-only")
         self.assertEqual(proc.returncode, 0, proc.stderr)
+    def test_vllm_failure_allows_other_requested_native_installs_but_no_false_success(self):
+        attempted=[]
+        def fake_install(cmd,**kwargs):
+            attempted.append(cmd[-1])
+            if cmd[-1]=="vllm": raise subprocess.CalledProcessError(1,cmd)
+        fd=os.open(os.devnull,os.O_RDONLY)
+        with mock.patch.object(labctl,"verify"), mock.patch.object(labctl,"is_running",return_value=False), \
+                mock.patch.object(labctl,"file_lock",return_value=fd), mock.patch.object(labctl,"ensure_hermes_stopped"), \
+                mock.patch.object(labctl,"env",return_value={}), mock.patch.object(labctl.subprocess,"run",side_effect=fake_install):
+            with self.assertRaisesRegex(labctl.LabError,"vLLM Metal failed"):
+                labctl.do_engines(["llama","mlx","vllm","hermes","hermes-desktop"])
+        self.assertEqual(attempted,["llama","mlx","vllm","hermes","hermes-desktop"])
+        for names,mode in ((["vllm"],None),(["vllm","hermes"],"update")):
+            fd=os.open(os.devnull,os.O_RDONLY)
+            attempted.clear()
+            with mock.patch.object(labctl,"verify"), mock.patch.object(labctl,"is_running",return_value=False), \
+                    mock.patch.object(labctl,"file_lock",return_value=fd), mock.patch.object(labctl,"ensure_hermes_stopped"), \
+                    mock.patch.object(labctl,"env",return_value={}), mock.patch.object(labctl.subprocess,"run",side_effect=fake_install):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    labctl.do_engines(names,mode)
+            self.assertEqual(attempted,["vllm"])
     def test_initialization_and_idempotence(self):
         self.initialize()
         marker = self.root / ".ai-lab-owned.json"

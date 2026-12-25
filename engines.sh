@@ -2,6 +2,7 @@
 # Native, per-generation Apple Silicon engine installer. Run via lab, or source env.sh first.
 set -euo pipefail
 umask 077
+REPO="$(cd -P -- "$(dirname -- "$0")" && pwd)"
 fail() { printf 'engine install: %s\n' "$*" >&2; exit 1; }
 log() { printf '%s\n' "$*" >&2; }
 # This pure resolver is independently testable on Linux; no network or filesystem writes.
@@ -254,7 +255,20 @@ venv() {
   PY="$dest/venv/bin/python"
   "$PY" -c 'import platform,sys; assert platform.machine()=="arm64"; print(sys.version)' >> "$receipt"
 }
-freeze() { uv pip freeze --python "$PY" > "$dest/requirements.freeze.txt"; uv pip check --python "$PY"; }
+freeze() {
+  uv pip freeze --python "$PY" > "$dest/requirements.freeze.txt"
+  local status
+  if uv pip check --python "$PY" > "$dest/dependency-check.txt" 2>&1; then
+    cat "$dest/dependency-check.txt"
+  else
+    status=$?
+    cat "$dest/dependency-check.txt" >&2
+    # Metal 0.35.0 intentionally overrides the core Torch pin. Accept only
+    # the exact reviewed upstream override with a successful native import.
+    [ "$kind" = vllm ] || return "$status"
+    "$PY" -I "$REPO/vllm_dependency_check.py" "$plugin_tag" "$core_tag" "$dest/dependency-check.txt" | tee -a "$receipt"
+  fi
+}
 case "$kind" in
   llama)
     # New semantic versions can contain only an official pointer to the

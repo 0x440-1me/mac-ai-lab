@@ -368,9 +368,18 @@ def do_engines(names, mode=None):
         if is_running():
             fail("Stop Studio before installing or updating engines.")
         ensure_hermes_stopped()
+        failed = []
         for name in names:
             cmd = ["/bin/bash", str(REPO / "engines.sh")] + (["--" + mode] if mode else []) + [name]
-            subprocess.run(cmd, env=env(), check=True)
+            try:
+                subprocess.run(cmd, env=env(), check=True)
+            except subprocess.CalledProcessError:
+                if mode is not None or name != "vllm" or len(names) == 1:
+                    raise
+                failed.append(name)
+                print("vLLM Metal was not activated; continuing with the other requested engines.", file=sys.stderr, flush=True)
+        if failed:
+            fail("Other requested engines installed, but vLLM Metal failed its checks. See its install output and retry ./install.sh vllm.")
     finally:
         os.close(lock)
 
