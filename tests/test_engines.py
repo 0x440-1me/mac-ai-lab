@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -128,6 +129,27 @@ class ArchiveBinaryResolver(unittest.TestCase):
         result=self.resolve("llama-server")
         self.assertNotEqual(result.returncode,0)
         self.assertIn("multiple distinct",result.stderr)
+
+class HermesUvScope(unittest.TestCase):
+    def test_only_conflicting_preference_is_removed_and_store_preserved(self):
+        scope=ENGINE_SCRIPT.with_name("hermes_env.sh")
+        preserved={"UV_PYTHON_INSTALL_DIR":"/lab/python","UV_CACHE_DIR":"/lab/cache/uv",
+                   "UV_TOOL_DIR":"/lab/tools","HOME":"/lab/home",
+                   "HERMES_HOME":"/lab/data/hermes","HERMES_RUNTIME_DIR":"/lab/data/hermes/tools",
+                   "UV_PYTHON_DOWNLOADS":"never","UV_NO_CONFIG":"1"}
+        env=dict(os.environ,UV_PYTHON_PREFERENCE="only-managed",**preserved)
+        test="import json,os,sys; print(json.dumps([dict(os.environ),sys.argv[1:]]))"
+        result=subprocess.run(["/bin/bash",str(scope),sys.executable,"-c",test,"one with spaces","two"],env=env,capture_output=True,text=True,check=True)
+        child,args=json.loads(result.stdout)
+        self.assertNotIn("UV_PYTHON_PREFERENCE",child)
+        self.assertEqual(args,["one with spaces","two"])
+        for key,value in preserved.items(): self.assertEqual(child[key],value)
+        self.assertEqual(env["UV_PYTHON_PREFERENCE"],"only-managed")
+
+    def test_hermes_scope_propagates_upstream_failure(self):
+        scope=ENGINE_SCRIPT.with_name("hermes_env.sh")
+        result=subprocess.run(["/bin/bash",str(scope),"/bin/bash","-c","exit 23"],capture_output=True,text=True)
+        self.assertEqual(result.returncode,23)
 
 if __name__=="__main__":
     unittest.main()

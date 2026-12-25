@@ -367,7 +367,7 @@ root=Path(sys.argv[1]); exe=sys.argv[2]; launcher=Path(sys.argv[3])
 q=shlex.quote
 gui=root/"data/hermes-desktop"
 with launcher.open("x") as f:
-    f.write("#!/bin/bash\nset -eu\numask 077\n")
+    f.write("#!/bin/bash\nset -eu\numask 077\nunset UV_PYTHON_PREFERENCE\n")
     for key,val in {"HOME":root/"home","HERMES_HOME":root/"data/hermes","HERMES_DESKTOP_USER_DATA_DIR":gui,"XDG_CACHE_HOME":root/"cache","XDG_CONFIG_HOME":root/"config","XDG_DATA_HOME":root/"data","TMPDIR":root/"tmp"}.items():
         f.write("export "+key+"="+q(str(val))+"\n")
     f.write("mkdir -p "+q(str(gui))+"\n")
@@ -411,7 +411,7 @@ fallback_providers: []
 PY_SEED
     export HERMES_NONINTERACTIVE=1
     log "Preparing official Hermes PM toolchain and frozen Python dependencies..."
-    (cd "$dest/source" && /bin/bash setup-hermes.sh --runtime-only)
+    (cd "$dest/source" && /bin/bash "$REPO/hermes_env.sh" /bin/bash setup-hermes.sh --runtime-only)
     # PM facts select the verified store interpreter. Publish the upstream
     # launcher into our generation (not the real user's PATH).
     boot_py=$(/usr/bin/python3 - "$HERMES_RUNTIME_DIR" <<'PY_BOOT'
@@ -425,8 +425,22 @@ print(p)
 PY_BOOT
 )
     mkdir -p "$dest/launchers"
-    (cd "$dest/source" && "$boot_py" -I -X utf8 hermes_cli/_launchers.py "$dest/launchers")
-    target="$dest/launchers/hermes"
+    (cd "$dest/source" && /bin/bash "$REPO/hermes_env.sh" "$boot_py" -I -X utf8 hermes_cli/_launchers.py "$dest/launchers")
+    # Keep the same isolated, conflict-free environment on later CLI/PM/webapp
+    # runs, even when invoked from ./lab run (which normally prefers managed uv).
+    # Copy only our scoped wrapper into this generation; do not edit upstream.
+    cp "$REPO/hermes_env.sh" "$dest/hermes-env.sh"
+    target="$dest/hermes"
+    /usr/bin/python3 - "$dest/hermes-env.sh" "$dest/launchers/hermes" "$target" <<'PY_HERMES_WRAPPER'
+import shlex,sys
+from pathlib import Path
+scope, upstream, target = map(Path, sys.argv[1:])
+if not scope.is_file() or not upstream.is_file():
+    raise SystemExit("Hermes managed launcher was not generated")
+with target.open("x") as handle:
+    handle.write("#!/bin/bash\nset -eu\nexec /bin/bash "+shlex.quote(str(scope))+" "+shlex.quote(str(upstream))+' "$@"\n')
+target.chmod(0o700)
+PY_HERMES_WRAPPER
     "$target" --version >> "$receipt" 2>&1
     "$target" pm status > "$dest/pm-status.json"
     log "Building official Hermes Desktop Webapp (no gateway launch or login)..."
