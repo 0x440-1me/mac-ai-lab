@@ -17,7 +17,9 @@ import uuid
 
 REPO = Path(__file__).resolve().parent
 USER_HOME = Path(os.environ.get("AI_LAB_USER_HOME", str(Path.home()))).resolve()
-ROOT = Path(os.environ.get("AI_LAB_ROOT", str(USER_HOME / "AI-Lab"))).expanduser().resolve()
+POINTER = REPO / ".ai-lab-location"
+RAW_ROOT = os.environ.get("AI_LAB_ROOT", str(USER_HOME / "AI-Lab"))
+ROOT = Path(RAW_ROOT).expanduser().resolve()
 MARKER = ROOT / ".ai-lab-owned.json"
 DIRECTORIES = (
     "home", "bin", "envs", "tools", "python", "cache", "config", "data",
@@ -43,7 +45,16 @@ def nested(a, b):
     return a == b or b in a.parents
 
 def safe_root():
-    raw = Path(os.environ.get("AI_LAB_ROOT", str(USER_HOME / "AI-Lab"))).expanduser()
+    raw = Path(RAW_ROOT).expanduser()
+    if not RAW_ROOT or any(ord(ch) < 32 or ord(ch) == 127 for ch in RAW_ROOT):
+        fail("Choose a dedicated folder, without control characters.")
+    if ".." in raw.parts:
+        fail("Use a direct path, without '..' components.")
+    if nested(ROOT, Path("/Applications")) or nested(ROOT, Path("/System")) or nested(ROOT, Path("/Library")) or nested(ROOT, USER_HOME / "Library"):
+        fail("Choose a data folder outside macOS application and Library directories.")
+    if len(raw.parts) >= 2 and raw.parts[1] == "Volumes":
+        if len(raw.parts) < 4 or not os.path.ismount(Path("/Volumes") / raw.parts[2]):
+            fail("Choose a folder inside a currently mounted external volume, not the volume itself.")
     if not raw.is_absolute():
         fail("AI_LAB_ROOT must be an absolute path.")
     if raw.is_symlink():
@@ -57,6 +68,41 @@ def safe_root():
     # Prevent critical OS roots and user profile directories from being taken over.
     if ROOT in tuple(Path(p) for p in ("/Applications", "/Library", "/System", "/Users", "/Volumes", "/tmp", "/var", "/private", "/opt", "/usr", "/etc", "/bin", "/sbin")):
         fail("Choose a dedicated subdirectory, not a system directory.")
+
+def saved_location():
+    no_symlink(POINTER)
+    if not POINTER.exists():
+        return None
+    if not POINTER.is_file() or POINTER.stat().st_uid != os.getuid() or POINTER.stat().st_size > 8192:
+        fail("Invalid checkout-local AI folder pointer: " + str(POINTER))
+    data = read_json(POINTER)
+    if not isinstance(data, dict) or not isinstance(data.get("root"), str) or not data["root"]:
+        fail("Invalid checkout-local AI folder pointer: " + str(POINTER))
+    return data["root"]
+
+def choose_root(args=None):
+    """Select this process's root; no shell exports or global preferences."""
+    global ROOT, MARKER, RAW_ROOT
+    flag = getattr(args, "root", None)
+    env_root = os.environ.get("AI_LAB_ROOT")
+    default = str(USER_HOME / "AI-Lab")
+    prior = saved_location() if flag is None and env_root is None else None
+    chosen = flag if flag is not None else env_root if env_root is not None else prior or default
+    remember = flag is not None or env_root is None
+    if args is not None and flag is None and env_root is None and not getattr(args, "noninteractive", False) and sys.stdin.isatty():
+        try:
+            answer = input(f"AI install folder [{chosen}]: ")
+        except EOFError:
+            fail("Folder selection cancelled.")
+        if answer:
+            chosen = answer
+    if prior and chosen == prior and not Path(prior).is_dir():
+        fail("Saved AI folder is unavailable. Reconnect the disk, or choose a new folder with ./install.sh --root PATH.")
+    RAW_ROOT = chosen
+    ROOT = Path(chosen).expanduser().resolve()
+    MARKER = ROOT / ".ai-lab-owned.json"
+    safe_root()
+    return remember
 
 def metadata():
     return {"format": "mac-ai-lab-v1", "root": str(ROOT), "owner": os.getuid()}
@@ -169,14 +215,20 @@ def install(args):
     if not args.studio_only:
         check_platform()
         names = list(ENGINES) if args.all or not names else names
+    remember = choose_root(args)
     initialize()
+    if remember:
+        write_json(POINTER, {"root": str(ROOT)})
     print("Owned installation root:", ROOT, flush=True)
     print("No global shell changes. No model downloads are performed by the native engine installation.", flush=True)
+    if not args.studio_only and not args.no_vscode and (args.all or not args.engines):
+        import vscode_install
+        vscode_install.install()
     if names:
         do_engines(names)
     else:
         print("Studio-only setup; no model engines installed.", flush=True)
-    if not args.studio_only and not args.no_import and sys.stdin.isatty():
+    if not args.studio_only and not args.no_import and not args.noninteractive and sys.stdin.isatty():
         try:
             answer = input("Copy all discovered source-server models into AI Lab now? [y/N] ").strip().lower()
         except EOFError:
@@ -509,6 +561,9 @@ def parser():
     p = argparse.ArgumentParser(description="Mac AI Lab: disposable local inference stack")
     actions = p.add_subparsers(dest="command")
     i = actions.add_parser("install", help="Initialize or install engines without overwriting user folders")
+    i.add_argument("--root", metavar="PATH", help="Use and remember a dedicated absolute AI folder in this checkout")
+    i.add_argument("--noninteractive", action="store_true", help="Skip folder and model-copy prompts; use saved folder or ~/AI-Lab")
+    i.add_argument("--no-vscode", action="store_true", help="Skip the ordinary /Applications VS Code install during full setup")
     i.add_argument("--all", action="store_true")
     i.add_argument("--studio-only", action="store_true")
     i.add_argument("--no-import", action="store_true")
@@ -531,6 +586,8 @@ def parser():
 def main():
     os.umask(0o077)
     # Pass-through preserves options before the first positional argument.
+    if len(sys.argv) > 1 and sys.argv[1] not in ("install", "-h", "--help"):
+        choose_root()
     if len(sys.argv) > 1 and sys.argv[1] in ("run", "import-models"):
         cmd, args = sys.argv[1], sys.argv[2:]
         if args and args[0] == "--":

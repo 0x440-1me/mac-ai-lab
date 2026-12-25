@@ -7,3 +7,4 @@ AI-Lab/
 *.safetensors
 *.log
 .env
+.ai-lab-location

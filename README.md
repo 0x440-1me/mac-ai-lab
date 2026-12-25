@@ -17,13 +17,16 @@ open http://127.0.0.1:8787
 
 The full install sets up llama.cpp, MLX-LM, native vLLM-Metal and Nous Hermes with **its native macOS Desktop app and official browser workspace**. Setup asks whether to copy your server model library. Answer `y` while on your home network and enter the **SMB password in macOS Terminal**. Input is hidden; don't put it in the command or this repo. No weights are downloaded from the internet unless you explicitly choose an upstream engine action that fetches one.
 
-Use the lab's default at `~/AI-Lab` or set a different, **empty** folder outside the checkout before running any command:
+**Choose the AI folder.** The installer asks `AI install folder [~/AI-Lab]:` (displayed as an absolute path). Press Return for the default, or type a dedicated folder such as `/Volumes/Fast SSD/AI Lab` without surrounding quotes. Choose an empty or new folder on a mounted local APFS disk (model import uses hard links), and allow room for your model library plus runtimes. Reruns default to your previous choice; your clone remembers it in the gitignored `.ai-lab-location`. Later `./lab` commands need no export. Moving the clone preserves the pointer, not the AI files. A fresh clone can be pointed at an existing owned installation. Choosing a different path does **not** move or delete the old lab.
 
 ```sh
-export AI_LAB_ROOT="/Volumes/Fast SSD/AI-Lab"
+# Same choice without prompts; existing marked installation is reused:
+./install.sh --root "/Volumes/Fast SSD/AI Lab" --noninteractive
 ```
 
-Repeat that export for future terminals using a custom location. Choose a normal local APFS filesystem (the importer uses hard links) and leave enough free space for the entire archive **plus** the runtimes. Failed installs keep diagnostic files; rerunning skips successfully installed engines. `./install.sh llama` installs only llama.cpp. `./install.sh --studio-only` is the offline/no-download dashboard setup; it has no installed inference engines.
+`--root` takes precedence over `AI_LAB_ROOT`, then the remembered location, then `~/AI-Lab`. The environment variable alone is a temporary override and does not rewrite the pointer. `--noninteractive` skips the location and model-copy prompts; a later manual model import can still ask for credentials. Nonempty, unowned folders are refused. If a saved location disappears, reconnect the volume or explicitly select a new location.
+
+**VS Code is separate.** Standard full setup installs the current signed Apple-silicon [Microsoft VS Code](https://code.visualstudio.com/docs/setup/mac) at `/Applications/Visual Studio Code.app`. A valid existing native/universal installation is reused without a download. The installer verifies Microsoft’s signing identity, Gatekeeper acceptance and arm64 support. It never replaces an existing bundle, installs extensions, changes PATH, or writes VS Code preferences. VS Code uses standard macOS profile locations when launched and survives AI Lab removal. If Applications is not writable, install the [Apple-silicon app](https://code.visualstudio.com/download) through Finder and rerun. Use `--no-vscode` to skip the app. Failed installs can be resumed; `./install.sh llama` installs only llama.cpp. `./install.sh --studio-only` is the offline/no-download setup; neither focused mode installs VS Code.
 
 ## Runtime Studio (no chat interface)
 
