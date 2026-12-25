@@ -2,6 +2,9 @@
 from pathlib import Path
 import contextlib, http.client, json, math, os, re, secrets, signal, socket, struct, subprocess, threading, time
 
+from gguf_catalog import INT_TYPES, context_value, record_context
+from gguf_catalog import local_hf_context
+
 LOOP = "127.0.0.1"
 PORT = 8082
 # Based on official vLLM-Metal Recipes + Configuration and vLLM serve docs.
@@ -51,7 +54,7 @@ GGUF_TOKENIZER_TYPES={
 def valid_hf(repo):
     return isinstance(repo,str) and bool(HF_RE.fullmatch(repo)) and "--" not in repo and ".." not in repo and not repo.endswith((".","-",".git"))
 
-def gguf_header(p):
+def gguf_header(p,with_context=False):
     """Inspect architecture and actual quant tensor metadata, no weights loaded."""
     if GGUF_AUX.search(p.name) or GGUF_SHARD.search(p.name):
         raise ValueError("Auxiliary or sharded GGUF is not supported by vLLM-Metal")
@@ -90,11 +93,21 @@ def gguf_header(p):
         nt,nkv=u64(),u64()
         if not 0<nt<=300000 or nkv>65536: raise ValueError("GGUF tensor/metadata count outside inspection bounds")
         arch=None
+        arch_invalid=False
+        contexts={}
         experts=[]
         split_count=1
         for _ in range(nkv):
             key=string(16384); typ=u32()
-            if key=="general.architecture" and typ==8: arch=string(256)
+            if key=="general.architecture":
+                if typ!=8:
+                    arch_invalid=True;skip(typ);continue
+                name=string(256)
+                if arch is not None and arch!=name: raise ValueError("Conflicting GGUF architecture metadata")
+                arch=name
+            elif re.fullmatch(r"[A-Za-z0-9_-]+\.context_length",key):
+                if typ in INT_TYPES: record_context(contexts,key,int.from_bytes(take(sizes[typ]),"little",signed=typ in (1,3,5,11)))
+                else: record_context(contexts,key,None);skip(typ)
             elif key=="split.count" and typ in (0,1,2,3,4,5,10,11):
                 split_count=int.from_bytes(take(sizes[typ]),"little",signed=typ in (1,3,5,11))
             elif key.endswith(".expert_count") and typ in (4,5,10,11):
@@ -112,7 +125,7 @@ def gguf_header(p):
             advance(nd*8); qtype=u32(); u64()
             if qtype not in GGUF_QTYPES: unsupported.add(qtype)
         if unsupported: raise ValueError("Unsupported GGUF tensor qtype IDs: "+", ".join(str(x) for x in sorted(unsupported)))
-        return arch
+        return (arch,*(context_value(contexts,arch) if not arch_invalid else (None,None))) if with_context else arch
 
 
 def inside(path,root):
@@ -233,13 +246,13 @@ class VLLMEngine:
 
     def probe_gguf(self,p):
         if p.suffix.lower()!=".gguf" or not p.is_file() or p.is_symlink() or not inside(p,self.model_dir):
-            return False,0,"Missing or outside GGUF file",None
+            return False,0,"Missing or outside GGUF file",None,None,None
         try:
             size=p.stat().st_size
-            arch=gguf_header(p)
-            return True,size,arch+" • selected single-file GGUF; matching HF tokenizer/config required; load compatibility unverified",arch
+            arch,ctx,source=gguf_header(p,with_context=True)
+            return True,size,arch+" • selected single-file GGUF; matching HF tokenizer/config required; load compatibility unverified",arch,ctx,source
         except (OSError,ValueError,UnicodeError,struct.error) as exc:
-            return False,0,str(exc),None
+            return False,0,str(exc),None,None,None
 
     def tokenizer_path(self,name,arch):
         p=self.model_path(name)
@@ -274,7 +287,9 @@ class VLLMEngine:
                 if "config.json" in files:
                     ok,size,why=self.probe_model(p)
                     ident=p.relative_to(self.model_dir).as_posix()
-                    if ident!=".": rows[ident]={"id":ident,"bytes":size,"eligible":ok,"reason":why,"format":"safetensors"}
+                    if ident!=".":
+                        ctx,source=local_hf_context(p,self.model_dir) if ok else (None,None)
+                        rows[ident]={"id":ident,"bytes":size,"eligible":ok,"reason":why,"format":"safetensors","context_length":ctx,"context_source":source}
                 for name in files:
                     if not name.lower().endswith(".gguf"): continue
                     model=p/name
@@ -286,8 +301,8 @@ class VLLMEngine:
                     old=self.gguf_cache.get(ident)
                     result=old[1] if old and old[0]==stamp else self.probe_gguf(model)
                     next_cache[ident]=(stamp,result)
-                    ok,size,why,arch=result
-                    rows[ident]={"id":ident,"bytes":size,"eligible":ok,"reason":why,"format":"gguf","architecture":arch}
+                    ok,size,why,arch,ctx,source=result
+                    rows[ident]={"id":ident,"bytes":size,"eligible":ok,"reason":why,"format":"gguf","architecture":arch,"context_length":ctx,"context_source":source}
             self.gguf_cache=next_cache
             self.cached_rows=[rows[k] for k in sorted(rows,key=str.casefold)]
             self.catalog_stamp=time.monotonic()
@@ -339,7 +354,7 @@ class VLLMEngine:
             arch=None
             if s["source"]=="gguf":
                 p=self.model_path(model)
-                ok,_,why,arch=self.probe_gguf(p)
+                ok,_,why,arch,_,_=self.probe_gguf(p)
                 if not ok: raise ValueError(why)
                 model=str(p.resolve())
             if not s["tokenizer"]: raise ValueError("GGUF requires matching tokenizer/config source")

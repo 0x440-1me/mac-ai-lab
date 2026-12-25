@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from gguf_catalog import card, contained, SHARD, SIDE, integer
+from gguf_catalog import inspect_card, contained, SHARD, SIDE, integer
 
 LOOP = "127.0.0.1"
 CACHE_TYPES = ["f16","f32","bf16","q8_0","q5_0","q5_1","q4_0","q4_1","iq4_nl","f8_e4m3"]
@@ -179,9 +179,9 @@ class LlamaEngine:
                 rel=p.relative_to(self.dir).as_posix();m=SHARD.match(p.name)
                 if m and int(m[2])!=1:continue
                 try:
-                    info=p.stat();size=info.st_size;fingerprint=(info.st_ino,size,info.st_mtime_ns)
-                    cached=self.header_cache.get(rel);pair=cached[1] if cached and cached[0]==fingerprint else card(p);kept[rel]=(fingerprint,pair)
-                    good,why=pair;kind="model";shards=int(m[3]) if m else 1
+                    info=p.stat();size=info.st_size;fingerprint=(info.st_ino,size,info.st_mtime_ns,info.st_ctime_ns)
+                    cached=self.header_cache.get(rel);pair=cached[1] if cached and cached[0]==fingerprint else inspect_card(p);kept[rel]=(fingerprint,pair)
+                    good,why,ctx,ctx_source=pair;kind="model";shards=int(m[3]) if m else 1
                     # Sidecar classification is deliberately conservative; no vision/adapter/model mix-ups.
                     if re.search(r"(?:^|[-_/. ])(?:mmproj|projector)(?:$|[-_/. 0-9])",rel,re.I):kind="projector";good=False;why="Optional vision projector; select with matching base model"
                     elif re.search(r"(?:^|[-_/. ])(?:lora|adapter)(?:$|[-_/. 0-9])",rel,re.I):kind="adapter";good=False;why="Optional LoRA adapter; select with matching base model"
@@ -194,7 +194,7 @@ class LlamaEngine:
                             if not sibling.is_file() or sibling.is_symlink() or not contained(sibling,self.dir):complete=False;break
                             size+=sibling.stat().st_size
                     if not complete:good=False;kind="auxiliary";why="Incomplete or unsupported GGUF shard set"
-                    result[rel]={"id":rel,"bytes":size,"eligible":good,"reason":why,"kind":kind,"shards":shards}
+                    result[rel]={"id":rel,"bytes":size,"eligible":good,"reason":why,"kind":kind,"shards":shards,"context_length":ctx if good else None,"context_source":ctx_source if good else None}
                 except OSError:continue
         self.header_cache=kept
         return [result[k] for k in sorted(result,key=str.casefold)]

@@ -7,6 +7,7 @@ Never integrate an untrusted remote caller directly, or publish this listener.
 from pathlib import Path
 import contextlib, http.client, json, math, os, signal, socket, subprocess, threading, time
 from vllm_engine import field, inside, safe_save, valid_hf
+from gguf_catalog import local_hf_context
 
 LOOP="127.0.0.1"
 PORT=8081
@@ -122,7 +123,9 @@ class MLXEngine:
                 if "config.json" not in files: continue
                 ok,size,why=self.probe_model(p)
                 ident=p.relative_to(self.model_dir).as_posix()
-                if ident!=".":rows[ident]={"id":ident,"bytes":size,"eligible":ok,"reason":why,"format":"safetensors"}
+                if ident!=".":
+                    ctx,source=local_hf_context(p,self.model_dir) if ok else (None,None)
+                    rows[ident]={"id":ident,"bytes":size,"eligible":ok,"reason":why,"format":"safetensors","context_length":ctx,"context_source":source}
             self.cached_rows=[rows[k] for k in sorted(rows,key=str.casefold)];self.catalog_stamp=time.monotonic()
             return list(self.cached_rows)
 

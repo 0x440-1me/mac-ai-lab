@@ -8,6 +8,39 @@ const meta={
 let engine="llama",view="settings",csrf="",busy=false,seq=0,noticeTimer=null,logText="",revealedKey=null,showAdvanced=false;
 const stores={llama:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}},vllm:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}},mlx:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}}};
 const current=()=>stores[engine];
+const selectedLocalModel=s=>{
+  if(engine==="llama")return s.models.find(m=>m.id===s.draft.model);
+  const source=s.draft.source||"local";
+  if(source!=="local"&&source!=="gguf")return undefined;
+  return s.models.find(m=>m.id===s.draft.model&&(source==="gguf"?m.format==="gguf":m.format==="safetensors"||!m.format));
+};
+const declaredContext=m=>Number.isSafeInteger(m?.context_length)&&m.context_length>0?m.context_length:null;
+const contextText=n=>n===null?"Unknown":n.toLocaleString()+" tokens";
+function maxContextAllowed(s,f,n){
+  if(!Number.isSafeInteger(n)||n<=0||Number.isFinite(f.min)&&n<f.min||Number.isFinite(f.max)&&n>f.max)return false;
+  // llama.cpp's nonzero context is total KV capacity, with at least 512 per slot.
+  if(f.key==="ctx_size"&&n<512*(Number(s.draft.parallel)||1))return false;
+  return true;
+}
+function updateModelContext(){
+  const s=current(),m=selectedLocalModel(s),n=declaredContext(m),note=$("modelContextHint"),action=$("useModelMax");
+  if(!note)return;
+  note.textContent="Model-declared maximum: "+contextText(n)+". "+(n===null?"No supported local metadata available.": "Metadata only; actual usable context depends on runtime settings and memory.");
+  note.title=m?.context_source?"Metadata key: "+String(m.context_source):"";
+  if(action){
+    const f=s.fields.find(x=>x.key===action.dataset.contextKey),valid=!!f&&m?.eligible!==false&&maxContextAllowed(s,f,n);
+    action.disabled=busy||!valid;
+    if(f?.key==="ctx_size"&&(Number(s.draft.parallel)||1)>1)note.textContent+=" llama.cpp context is total KV capacity shared by "+s.draft.parallel+" slots, not per-slot context.";
+    if(m?.eligible===false)note.textContent+=" This model is not available for the selected runtime.";
+    if(n!==null&&!valid&&f&&m?.eligible!==false){
+      const minimum=f.key==="ctx_size"?Math.max(f.min||0,512*(Number(s.draft.parallel)||1)):f.min;
+      if(Number.isFinite(f.max)&&n>f.max)note.textContent+=" This setting supports at most "+contextText(f.max)+"; choose a smaller value manually.";
+      else if(Number.isFinite(minimum)&&n<minimum)note.textContent+=" This configuration requires at least "+contextText(minimum)+".";
+    }
+    action.title=m?.eligible===false?"This model is unavailable for the selected runtime.":n===null?"Select a model with known local context metadata.":valid?"Set this draft context exactly to the declared maximum. Save or start afterward; this may exceed available memory.":"Declared maximum is outside this runtime setting's supported range.";
+  }
+}
+
 const labelStatus=s=>({ready:"Ready",running:"Running",loading:"Loading",starting:"Starting",failed:"Error",error:"Error",offline:"Offline",stopped:"Offline",missing:"Not installed",stopping:"Stopping",unhealthy:"Unhealthy"})[s]||"Offline";
 const isRunning=s=>["ready","running","loading","starting","stopping","unhealthy"].includes(s);
 const readable=x=>String(x??"").replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());
@@ -110,6 +143,15 @@ function makeField(f){
   input.addEventListener("input",()=>{if(!input.checkValidity()){$("dirtyBadge").hidden=false;renderActions();return;}s.draft[f.key]=parse();renderActions();});
   input.addEventListener("change",()=>{if(input.checkValidity()){s.draft[f.key]=parse();if(f.key==="source"&&engine!=="llama"){s.draft.model="";renderSettings();}else if(s.fields.some(candidate=>candidate.visible_if&&Object.hasOwn(candidate.visible_if,f.key))){renderSettings();}renderActions();}});
   if(f.help||f.description){const small=document.createElement("small");small.id=id+"-help";small.textContent=f.help||f.description;input.setAttribute("aria-describedby",small.id);wrap.append(small);}
+  if((engine==="llama"&&f.key==="ctx_size")||(engine==="vllm"&&f.key==="max_model_len")||(engine==="mlx"&&f.key==="model")){
+    const note=document.createElement("small");note.id="modelContextHint";note.className="model-context-hint";wrap.append(note);
+    if(engine!=="mlx"){
+      const use=document.createElement("button");use.type="button";use.id="useModelMax";use.className="secondary model-max-action";use.dataset.contextKey=f.key;use.textContent="Use model max";
+      use.addEventListener("click",()=>{const m=selectedLocalModel(s),n=declaredContext(m);if(busy||s!==current()||!m||m.eligible===false||!maxContextAllowed(s,f,n))return;s.draft[f.key]=n;input.value=String(n);renderActions();tell("Draft context set to "+contextText(n)+". This model-declared maximum may exceed available memory. Save or start to apply.","info");});
+      wrap.append(use);
+    }
+  }
+
   return wrap;
 }
 function renderSettings(){
@@ -122,6 +164,7 @@ function renderSettings(){
   if(!s.fields.length){const p=document.createElement("div");p.className="loading-block";p.textContent=s.initialized?"No settings returned by this runtime.":"Loading runtime settings…";groups.append(p);}
   const presets=$("presetButtons");presets.replaceChildren();$("presets").hidden=!s.presets.length;
   for(const preset of s.presets){if(!preset||!(preset.settings||preset.values))continue;const b=document.createElement("button");b.textContent=preset.name||preset.label||"Profile";b.title=preset.description||preset.help||"";b.addEventListener("click",()=>{if(busy)return;s.draft={...s.draft,...(preset.settings||preset.values)};renderSettings();renderActions();tell("Profile applied. Save settings or start the server to use it.","info");});presets.append(b);}
+  updateModelContext();
 }
 function renderModels(){
   const s=current(),rows=$("modelRows");rows.replaceChildren();$("modelDirectory").textContent=s.modelDir?"Local directory: "+s.modelDir:"Models in your lab directory";
@@ -129,7 +172,7 @@ function renderModels(){
   const q=$("modelSearch").value.toLowerCase(),filter=$("modelFilter").value,list=s.models.filter(m=>(!q||[m.id,m.name,m.reason,m.architecture,m.kind].some(v=>String(v||"").toLowerCase().includes(q)))&&(filter==="all"||filter==="eligible"&&m.eligible!==false||filter==="other"&&m.eligible===false));
   for(const m of list){
     const row=document.createElement("article");row.className="model-row";const icon=document.createElement("span");icon.className="model-icon";icon.textContent="◈";const body=document.createElement("div"),title=document.createElement("b"),detail=document.createElement("small");title.textContent=m.name||m.id;
-    detail.textContent=[m.format==="gguf"&&engine==="vllm"?"GGUF · experimental":m.kind||m.architecture|| (engine==="llama"?"GGUF":"MLX / HF"),Number.isFinite(m.bytes)?fmtBytes(m.bytes):"",m.shards>1?m.shards+" shards":"",m.reason||""].filter(Boolean).join(" · ");body.append(title,detail);
+    detail.textContent=[m.format==="gguf"&&engine==="vllm"?"GGUF · experimental":m.kind||m.architecture|| (engine==="llama"?"GGUF":"MLX / HF"),Number.isFinite(m.bytes)?fmtBytes(m.bytes):"",m.shards>1?m.shards+" shards":"","Model-declared max: "+contextText(declaredContext(m)),m.reason||""].filter(Boolean).join(" · ");body.append(title,detail);
     const button=document.createElement("button");button.className="secondary model-use";button.textContent=m.eligible===false?"Unavailable":"Use model";button.dataset.modelEligible=String(m.eligible!==false);button.disabled=m.eligible===false||busy;
     button.addEventListener("click",()=>{if(busy||m.eligible===false||s!==current())return;const field=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id");if(!field){tell("This runtime has no model selector.");return;}s.draft[field.key]=m.id;if(engine!=="llama")s.draft.source=engine==="vllm"&&m.format==="gguf"?"gguf":"local";renderSettings();renderActions();setView("settings");});row.append(icon,body,button);rows.append(row);
   }
@@ -161,10 +204,8 @@ function renderActions(){
  $("stop").disabled=busy||(!running&&!(st.status==="failed"||st.status==="error"));
  $("refresh").disabled=busy;
  document.querySelectorAll("button[data-engine]").forEach(x=>x.disabled=busy);
- // Catalog rows may be rebuilt during a busy refresh. Recompute their
- // controls after every busy transition without enabling incompatible models.
- $("scanModels").disabled=busy;
- document.querySelectorAll("button.model-use").forEach(x=>x.disabled=busy||x.dataset.modelEligible!=="true");
+ $("scanModels").disabled=busy; document.querySelectorAll("button.model-use").forEach(x=>x.disabled=busy||x.dataset.modelEligible!=="true");
+ updateModelContext();
  $("actionTitle").textContent=invalid?"Fix invalid settings":dirty?"Unsaved configuration":restart?"Restart required":running?"Server configured":"Configuration synced";
  $("actionDetail").textContent=invalid?"Check the bounded values in the settings form.":dirty?"Save settings or apply when starting the server.":restart?"Stop server, then start again to apply saved settings.":"Stored inside the AI Lab workspace.";
 }
