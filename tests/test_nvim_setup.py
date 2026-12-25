@@ -134,6 +134,6 @@ class Profile(unittest.TestCase):
                                    (["--studio-only"],True,False),(["llama"],True,False)):
             a=labctl.parser().parse_args(["install","--noninteractive",*argv])
             with mock.patch.object(labctl,"check_platform"), mock.patch.object(labctl,"choose_root",return_value=False), \
-                 mock.patch.object(labctl,"initialize") as init, mock.patch.object(labctl,"do_engines"), \
+                 mock.patch.object(labctl,"initialize") as init, mock.patch.object(labctl,"build_native_app"), mock.patch.object(labctl,"do_engines"), \
                  mock.patch("vscode_install.install"), mock.patch.object(nv,"install") as editor:
                 labctl.install(a); self.assertEqual(init.called,ai); self.assertEqual(editor.called,do_editor)

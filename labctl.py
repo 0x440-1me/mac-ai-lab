@@ -45,6 +45,29 @@ def fail(message):
 def nested(a, b):
     return a == b or b in a.parents
 
+def valid_bundled_runtime():
+    """Only the locally compiled app snapshot may run within its own lab.
+
+    This exception never allows an arbitrary nested Git checkout, or install,
+    remove, import or remote-login commands issued from an app snapshot.
+    """
+    paths = [ROOT / "Ribbon AI Lab.app"]
+    for name in ("Contents", "Resources", "runtime"):
+        paths.append(paths[-1] / name)
+    if REPO != paths[-1] or len(sys.argv) < 2 or sys.argv[1] not in ("app-start", "app-stop", "_supervise"):
+        return False
+    if os.environ.get("AI_LAB_ROOT") != str(ROOT):
+        return False
+    try:
+        if any(p.is_symlink() or not p.is_dir() or p.stat().st_uid != os.getuid() for p in paths):
+            return False
+        if MARKER.is_symlink() or not MARKER.is_file() or MARKER.stat().st_uid != os.getuid():
+            return False
+        return json.loads(MARKER.read_text()) == metadata()
+    except (OSError, ValueError):
+        return False
+
+
 def safe_root():
     raw = Path(RAW_ROOT).expanduser()
     if not RAW_ROOT or any(ord(ch) < 32 or ord(ch) == 127 for ch in RAW_ROOT):
@@ -62,7 +85,7 @@ def safe_root():
         fail("AI_LAB_ROOT cannot be a symlink.")
     if ROOT == Path("/") or ROOT == USER_HOME or ROOT in USER_HOME.parents:
         fail("AI_LAB_ROOT cannot be your home directory or its ancestor.")
-    if nested(ROOT, REPO) or nested(REPO, ROOT):
+    if (nested(ROOT, REPO) or nested(REPO, ROOT)) and not valid_bundled_runtime():
         fail("The installation root and Git checkout must be separate directories.")
     if ROOT.exists() and os.path.ismount(ROOT):
         fail("The installation root cannot be a mounted volume itself; use a new folder inside it.")
@@ -243,8 +266,22 @@ def maybe_install_remote_login(args, full):
         return configure_remote_login(noninteractive=False)
     print("Remote Login unchanged.")
 
+def build_native_app():
+    verify()
+    lock = file_lock("operation.lock", nonblocking=True)
+    if lock is None:
+        fail("Stop Studio and other lab operations before building or refreshing the native app (./lab stop).")
+    try:
+        from mac_app import install as install_app
+        install_app(ROOT, REPO, studio_running=is_running())
+    finally:
+        os.close(lock)
+
+
 def install(args):
     names = list(args.engines)
+    if args.mac_app_only and (args.lazyvim_only or args.all or names or args.studio_only or args.no_mac_app or args.enable_remote_login):
+        fail("--mac-app-only builds only the native app; do not combine it with engine or remote-login installation choices.")
     if args.enable_remote_login and (args.lazyvim_only or args.studio_only):
         fail("--enable-remote-login is only available with native AI installation.")
     full = args.all or not names
@@ -263,13 +300,18 @@ def install(args):
         fail("--all cannot be combined with explicit names.")
     if not args.studio_only:
         check_platform()
-        names = list(ENGINES) if args.all or not names else names
+        names = [] if args.mac_app_only else list(ENGINES) if args.all or not names else names
     remember = choose_root(args)
     initialize()
     if remember:
         write_json(POINTER, {"root": str(ROOT)})
     print("Owned installation root:", ROOT, flush=True)
     print("No global shell changes. No model downloads are performed by the native engine installation.", flush=True)
+    if args.mac_app_only or (not args.studio_only and full and not args.no_mac_app):
+        build_native_app()
+        if args.mac_app_only:
+            print("Open Ribbon AI Lab.app in your selected folder, or run ./lab open-app.", flush=True)
+            return
     if not args.studio_only and not args.no_vscode and (args.all or not args.engines):
         import vscode_install
         vscode_install.install()
@@ -290,7 +332,9 @@ def install(args):
             answer = ""
         if answer in ("y", "yes"):
             run_tool(["/bin/bash", str(REPO / "import-models.sh")])
-    print(f"Ready to open Studio: ./lab start     {STUDIO_URL}", flush=True)
+    if not args.studio_only and full and not args.no_mac_app:
+        print(f"Native app: {ROOT / 'Ribbon AI Lab.app'}   (or ./lab open-app)", flush=True)
+    print(f"Ready to open Studio in a browser: ./lab start     {STUDIO_URL}", flush=True)
 
 def ensure_hermes_stopped():
     # Official Hermes writes gateway.pid in HERMES_HOME or a profile directory.
@@ -477,6 +521,24 @@ def start(foreground=False):
         time.sleep(.2)
     print("Studio startup pending; use ./lab status to check.", STUDIO_URL)
 
+def start_for_app():
+    """Do not open another local service simply because it occupies port 8787."""
+    verify()
+    start()
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if not is_running():
+            fail("The managed Studio supervisor is not running. See logs/supervisor.log.")
+        state = read_json(ROOT / "run" / "studio.json")
+        if state.get("status") == "running" and state.get("nonce") and dashboard_state() is not None:
+            print("Verified managed Studio:", STUDIO_URL, flush=True)
+            return
+        if state.get("status") == "failed":
+            fail(state.get("detail", "Studio could not start."))
+        time.sleep(.2)
+    fail("Studio did not provide a verified ready response for this AI folder. Review logs before retrying.")
+
+
 def stop():
     verify()
     if not is_running():
@@ -619,6 +681,8 @@ def parser():
     i = actions.add_parser("install", help="Initialize or install engines without overwriting user folders")
     i.add_argument("--lazyvim-only", action="store_true", help="Install only Juri's ordinary macOS Neovim setup (no AI lab)")
     i.add_argument("--no-lazyvim", action="store_true", help="Skip Juri's personal Neovim during full setup")
+    i.add_argument("--mac-app-only", action="store_true", help="Build or refresh only the native macOS app inside the chosen AI folder")
+    i.add_argument("--no-mac-app", action="store_true", help="Skip native macOS app build; browser Studio still works")
     i.add_argument("--root", metavar="PATH", help="Use and remember a dedicated absolute AI folder in this checkout")
     i.add_argument("--noninteractive", action="store_true", help="Skip folder and model-copy prompts; use saved folder or ~/AI-Lab")
     i.add_argument("--no-vscode", action="store_true", help="Skip the ordinary /Applications VS Code install during full setup")
@@ -630,6 +694,9 @@ def parser():
     ssh.add_argument("--no-remote-login", action="store_true", help="Do not offer or enable macOS Remote Login (SSH)")
     i.add_argument("engines", nargs="*", metavar="ENGINE", help="One or more of: " + ", ".join(ENGINES))
     s = actions.add_parser("start"); s.add_argument("--foreground", action="store_true")
+    actions.add_parser("open-app", help="Open the installed Ribbon AI Lab macOS app")
+    actions.add_parser("app-start", help="Start and verify owned Studio (native app)")
+    actions.add_parser("app-stop", help="Stop owned Studio (native app)")
     actions.add_parser("stop")
     actions.add_parser("status")
     actions.add_parser("doctor")
@@ -669,7 +736,13 @@ def main():
         install(a)
     elif a.command == "start":
         start(a.foreground)
-    elif a.command == "stop":
+    elif a.command == "open-app":
+        verify()
+        from mac_app import open_app
+        open_app(ROOT)
+    elif a.command == "app-start":
+        start_for_app()
+    elif a.command in ("stop", "app-stop"):
         stop()
     elif a.command == "status":
         status()

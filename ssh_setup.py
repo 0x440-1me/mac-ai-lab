@@ -424,7 +424,7 @@ def configure_remote_login(noninteractive=False):
         except SetupError:
             fp = None
         print("Mac's locally observed SSH host fingerprint:", fp or "not yet available; check the public key on the Mac before pairing.")
-        print("Use Ribbon AI Lab on Windows PC with strict host-key verification; forward only dashboard port 8787.")
+        print("Use Ribbon AI Lab on your Windows PC with strict host-key verification; forward only dashboard port 8787.")
     return success
 
 

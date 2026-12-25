@@ -6,9 +6,11 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import stat
@@ -17,10 +19,9 @@ import sys
 import tempfile
 import time
 import unicodedata
+from urllib.parse import quote
 
 CHUNK = 4 * 1024 * 1024
-SERVER = "//example-user@nas.example.invalid/ExampleShare"
-REMOTE_RELATIVE = Path("ExampleVolume") / "Models"
 FORMAT = "mac-ai-lab-v1"
 
 
@@ -248,28 +249,82 @@ def transfer(source: Path, root: Path, namespace: str, *, dry_run: bool = False)
         return len(files), total
 
 
-@contextlib.contextmanager
-def mounted_smb(root: Path):
+def smb_connection(host: str, share: str, account: str, folder: str) -> tuple[str, Path, str]:
+    """Validate separate inputs, with no embedded credential or persisted defaults."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for value in (host, share, account, folder) for ch in value):
+        raise ImportError_("Server connection fields cannot contain control characters.")
+    host = host.strip()
+    share = share.strip()
+    account = account.strip()
+    # Accept ordinary hostnames/IPv4 and bracketed IPv6. A complete URL,
+    # embedded username/password, port or redirect is not a hostname.
+    bare = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    try:
+        ip = ipaddress.ip_address(bare)
+    except ValueError:
+        labels = host.rstrip(".").split(".")
+        if not host or len(host) > 253 or not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in labels):
+            raise ImportError_("Enter a DNS hostname or IP address only, not an SMB URL.")
+        host = host.lower()
+    else:
+        if getattr(ip, "scope_id", None):
+            raise ImportError_("Use an unscoped IP address or DNS hostname for the file server.")
+        host = f"[{ip.compressed}]" if ip.version == 6 else ip.compressed
+    if not share or share in (".", "..") or any(ch in share for ch in "/\\"):
+        raise ImportError_("Enter one SMB share name, not a directory path.")
+    if not account or any(ch in account for ch in ":/\\"):
+        raise ImportError_("Enter only the SMB account name; passwords are entered in the native prompt.")
+    folder = folder.strip().replace("\\", "/")
+    parts = folder.split("/") if folder else []
+    if any(part in ("", ".", "..") or ":" in part for part in parts):
+        raise ImportError_("Enter a folder path relative to the share, without leading/trailing slash or traversal.")
+    relative = Path(*parts)
+    url = "//" + quote(account, safe="") + "@" + host + "/" + quote(share, safe="")
+    # Used only to derive the import staging hash; the plain connection fields
+    # are not stored by the importer. Same input resumes the same partials.
+    namespace = "smb:" + url + "/" + relative.as_posix()
+    return url, relative, namespace
+
+
+def prompt_smb() -> tuple[str, Path, str]:
     if sys.platform != "darwin":
         raise ImportError_("Automatic SMB mounting requires macOS. Use --mounted with an existing folder.")
     if not sys.stdin.isatty():
         raise ImportError_("Run this command in Terminal so the native SMB password prompt can be displayed.")
+    print("Enter the LAN model share details. Do not enter a password until the native SMB prompt.", flush=True)
+    try:
+        host = input("Server hostname or IP address: ")
+        share = input("SMB share name: ")
+        folder = input("Model folder inside share (relative path; empty for share root): ")
+        account = input("SMB account name: ")
+    except EOFError as exc:
+        raise ImportError_("Server connection cancelled.") from exc
+    return smb_connection(host, share, account, folder)
+
+
+@contextlib.contextmanager
+def mounted_smb(root: Path, url: str, relative: Path):
     temp = checked_dir(root, Path("tmp"))
     point = Path(tempfile.mkdtemp(prefix="model-share-", dir=temp))
     mounted = False
     try:
-        print(f"Connecting to {SERVER}. Enter your server password in the native prompt (not in this command).", flush=True)
+        print("Connecting to the selected share. Enter your server password only in the native prompt, if requested.", flush=True)
         # Mount read-only and keep password input in the native system prompt.
-        # No credentials are placed in an argument, configuration or log.
-        subprocess.run(["/sbin/mount_smbfs", "-s", "-o", "nobrowse,rdonly", SERVER, str(point)], check=True)
+        # No password or token is placed in an argument, configuration or log.
+        try:
+            subprocess.run(["/sbin/mount_smbfs", "-s", "-o", "nobrowse,rdonly", url, str(point)], check=True)
+        except subprocess.CalledProcessError as exc:
+            raise ImportError_("Could not mount the selected model share. Check connection and access, then retry.") from exc
         mounted = True
         if not os.statvfs(point).f_flag & getattr(os, "ST_RDONLY", 1):
             raise ImportError_("macOS did not mount the share read-only; aborting.")
-        source = point / REMOTE_RELATIVE
-        if any(p.is_symlink() for p in (point / "ExampleVolume", source)):
-            raise ImportError_("Remote model folder contains a symlink.")
+        source = point
+        for part in relative.parts:
+            source = source / part
+            if source.is_symlink():
+                raise ImportError_("Remote model folder contains a symlink.")
         if not source.is_dir():
-            raise ImportError_(f"Connected to the share, but {REMOTE_RELATIVE} was not found. Check the Windows mapping.")
+            raise ImportError_("Connected to the share, but the selected model folder was not found. Check the relative path.")
         yield source
     finally:
         if mounted or os.path.ismount(point):
@@ -296,8 +351,9 @@ def main(argv: list[str] | None = None) -> int:
             source = args.mounted.expanduser().resolve(strict=True)
             transfer(source, root, f"mounted:{source}", dry_run=args.dry_run)
         else:
-            with mounted_smb(root) as source:
-                transfer(source, root, f"smb:{SERVER}/{REMOTE_RELATIVE}", dry_run=args.dry_run)
+            url, relative, namespace = prompt_smb()
+            with mounted_smb(root, url, relative) as source:
+                transfer(source, root, namespace, dry_run=args.dry_run)
         return 0
     except (ImportError_, OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"Import stopped: {exc}\nPrevious completed models and partials remain. Re-run the same command to resume.", file=sys.stderr)

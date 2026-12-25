@@ -10,7 +10,7 @@ class Choices(unittest.TestCase):
     def check_install(self, cli, tty, answer, expected):
         args = labctl.parser().parse_args(["install", "--no-vscode", "--no-lazyvim", "--no-import", *cli])
         with mock.patch.object(labctl, "check_platform"), mock.patch.object(labctl, "choose_root", return_value=False), \
-             mock.patch.object(labctl, "initialize"), mock.patch.object(labctl, "do_engines"), \
+             mock.patch.object(labctl, "initialize"), mock.patch.object(labctl, "build_native_app"), mock.patch.object(labctl, "do_engines"), \
              mock.patch.object(labctl.sys.stdin, "isatty", return_value=tty), \
              mock.patch("builtins.input", return_value=answer) as ask, \
              mock.patch.object(labctl, "configure_remote_login") as enable:
@@ -53,7 +53,7 @@ class Choices(unittest.TestCase):
             enable.assert_not_called()
     def test_install_failure_never_enables_remote_login(self):
         args = labctl.parser().parse_args(["install","--no-vscode","--no-lazyvim","--enable-remote-login"])
-        with mock.patch.object(labctl, "check_platform"), mock.patch.object(labctl, "choose_root", return_value=False), mock.patch.object(labctl,"initialize"), mock.patch.object(labctl,"do_engines",side_effect=labctl.LabError("engine failed")), mock.patch.object(labctl,"configure_remote_login") as enable:
+        with mock.patch.object(labctl, "check_platform"), mock.patch.object(labctl, "choose_root", return_value=False), mock.patch.object(labctl,"initialize"), mock.patch.object(labctl,"build_native_app"), mock.patch.object(labctl,"do_engines",side_effect=labctl.LabError("engine failed")), mock.patch.object(labctl,"configure_remote_login") as enable:
             with self.assertRaises(labctl.LabError):
                 labctl.install(args)
             enable.assert_not_called()

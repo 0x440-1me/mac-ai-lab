@@ -5,17 +5,16 @@ A disposable, native Apple Silicon inference workspace. The checkout contains th
 
 ## New Mac: clone, install, open
 
-Use an Apple Silicon Mac, macOS 15 or newer, a normal (non-root) Terminal and an account with read access to this private repo. If macOS prompts for Command Line Tools when you run Git, finish Apple's installer first; alternatively run `xcode-select --install`. Authenticate to GitHub with your normal SSH or HTTPS credentials, **not** your file server password.
+Use an Apple Silicon Mac, macOS 15 or newer, a normal (non-root) Terminal and internet access. Both GitHub repositories are public and no GitHub account or sign-in is required. If macOS prompts for Command Line Tools when you run Git, finish Apple's installer first; alternatively run `xcode-select --install`.
 
 ```sh
 git clone https://github.com/0x440-1me/mac-ai-lab.git
 cd mac-ai-lab
 ./install.sh
-./lab start
-open http://127.0.0.1:8787
+./lab open-app
 ```
 
-The full install sets up llama.cpp, MLX-LM, native vLLM-Metal and Nous Hermes with **its native macOS Desktop app and official browser workspace**. Setup asks whether to copy your server model library. Answer `y` while on your home network and enter the **SMB password in macOS Terminal**. Input is hidden; don't put it in the command or this repo. No weights are downloaded from the internet unless you explicitly choose an upstream engine action that fetches one.
+The full install sets up llama.cpp, MLX-LM, native vLLM-Metal and Nous Hermes with **its native macOS Desktop app and official browser workspace**. Setup asks whether to copy your server model library. Answer `y` while on your home network, then enter the server hostname/IP, share name, relative folder and account when prompted. Enter the **SMB password only in the native macOS Terminal prompt** if requested; input is hidden. No connection defaults or password are written to this repository. No weights are downloaded from the internet unless you explicitly choose an upstream engine action that fetches one.
 
 **Choose the AI folder.** The installer asks `AI install folder [~/AI-Lab]:` (displayed as an absolute path). Press Return for the default, or type a dedicated folder such as `/Volumes/Fast SSD/AI Lab` without surrounding quotes. Choose an empty or new folder on a mounted local APFS disk (model import uses hard links), and allow room for your model library plus runtimes. Reruns default to your previous choice; your clone remembers it in the gitignored `.ai-lab-location`. Later `./lab` commands need no export. Moving the clone preserves the pointer, not the AI files. A fresh clone can be pointed at an existing owned installation. Choosing a different path does **not** move or delete the old lab.
 
@@ -30,9 +29,22 @@ The full install sets up llama.cpp, MLX-LM, native vLLM-Metal and Nous Hermes wi
 
 **VS Code is separate.** Standard full setup installs the current signed Apple-silicon [Microsoft VS Code](https://code.visualstudio.com/docs/setup/mac) at `/Applications/Visual Studio Code.app`. A valid existing native/universal installation is reused without a download. The installer verifies Microsoft’s signing identity, Gatekeeper acceptance and arm64 support. It never replaces an existing bundle, installs extensions, changes PATH, or writes VS Code preferences. VS Code uses standard macOS profile locations when launched and survives AI Lab removal. If Applications is not writable, install the [Apple-silicon app](https://code.visualstudio.com/download) through Finder and rerun. Use `--no-vscode` to skip the app. Failed installs can be resumed; `./install.sh llama` installs only llama.cpp. `./install.sh --studio-only` is the offline/no-download setup; neither focused mode installs VS Code.
 
+## Native Ribbon AI Lab app
+
+A normal `./install.sh` compiles a native Apple Silicon **Ribbon AI Lab.app** into the AI folder you selected. It uses AppKit and the built-in WKWebView with the shared Ribbon bow-chip icon, not a browser tab or chat app. Open it with `./lab open-app`, or double-click the app in Finder. You can keep it in the Dock as a shortcut. Do not move the bundle out of your AI folder; it owns a snapshot of the dashboard runtime and opens without the Git checkout. No new `/Applications` copy, login item, privileged helper, or global shell change is needed. macOS itself may remember ordinary app/window/Dock metadata. The embedded WebKit session uses a nonpersistent data store.
+
+The app starts or reconnects to the same verified local Studio (port 8787), refusing a different service that occupies it. Use **Studio → Stop Studio and engines…** to stop the managed services. Closing or quitting the window does **not** stop them; remote/other clients can continue using Studio. The Studio menu also has reconnect/reload and Open Logs. Exit the app and stop Studio before rebuilding after pulling an update:
+
+```sh
+./install.sh --mac-app-only   # build/refresh the app without reinstalling engines
+./lab open-app
+```
+
+A matching managed bundle is reused; an upgraded bundle retains the prior managed app inside `packages/`. An unrecognized existing bundle is refused. The app is built locally with Apple's Command Line Tools and ad-hoc signed, not distributed as an Apple-notarized download. This does not disable Gatekeeper. The normal install can skip the app with `--no-mac-app`; `--studio-only` remains the no-download browser-only test path. All packaged app files stay under the disposable lab root.
+
 ## Runtime Studio (no chat interface)
 
-Run `./lab start` and open [http://127.0.0.1:8787](http://127.0.0.1:8787). This is a **server configuration dashboard**, not a chatbot. Switch between llama.cpp, MLX-LM and vLLM Metal, choose the model and settings, then click **Start server**. The monitor displays state, actual process RSS (not total GPU/unified memory), uptime, endpoint, supported engine metrics and logs. Stop the server to free the model. Save settings independently for each engine; changed settings while running are marked **Restart required** and apply when you stop and start. Quick profiles are starting points, not performance guarantees.
+Open the native app above, or use `./lab start` and open [http://127.0.0.1:8787](http://127.0.0.1:8787) in a browser. This is a **server configuration dashboard**, not a chatbot. Switch between llama.cpp, MLX-LM and vLLM Metal, choose the model and settings, then click **Start server**. The monitor displays state, actual process RSS (not total GPU/unified memory), uptime, endpoint, supported engine metrics and logs. Stop the server to free the model. Save settings independently for each engine; changed settings while running are marked **Restart required** and apply when you stop and start. Quick profiles are starting points, not performance guarantees.
 
 - **llama.cpp** — default API `http://127.0.0.1:8080/v1`, alias `local`. GGUF catalog with shard validation and explicit auxiliary/draft/LoRA/projector options. Controls for context, GPU offload layers, threads, logical/microbatch, Flash Attention, K/V cache, memory modes, prompt caching, concurrency, RoPE, template/reasoning, speculative decoding, sampling defaults, API port/auth and diagnostics. A model's own CLI/backend limitations still apply. Built-in llama.cpp browser chat is disabled; API chat completions remain available for external clients.
 - **MLX-LM** — default API `http://127.0.0.1:8081/v1`, native alias `default_model`. Select a local compatible text-model directory with Safetensors, configuration and tokenizer, or an explicit HF repository. Controls include native generation defaults, thought-template option, output limit (not a model context cap), decode/prefill concurrency, prefill step, prompt cache and KV quantization. Quantized KV requires single-request concurrency. The pinned server does not support native API-key authentication or a universal context-window launch cap, so unavailable controls are not invented. Keep it loopback-only with trusted clients.
@@ -44,9 +56,9 @@ All three services bind only to loopback. Configuration rejects arbitrary extra 
 
 ![MLX-LM configuration in a contract fixture, not real Metal inference](docs/mlx-studio.webp)
 
-## Control from Windows PC
+## Control from your Windows PC
 
-Use the same Runtime Studio UI in the Ribbon AI Lab Windows viewer through a private authenticated SSH port forward. [Follow the Mac/PC pairing and fingerprint instructions](docs/remote-access.md). Full interactive installation offers an **opt-in** Remote Login step (default No). Choose Yes only if you want Windows PC to connect, or explicitly run `./install.sh --enable-remote-login`; use `--no-remote-login` to skip. Noninteractive runs never enable SSH without the explicit flag. The optional setup checks Apple's native single-account access policy before activation and may require a native administrator prompt; if the system prevents safe setup, it leaves existing settings untouched and guides you to Sharing. It never changes firewall/router settings. Only dashboard port 8787 is forwarded; the inference APIs remain on the Mac.
+Use the same Runtime Studio UI in the Ribbon AI Lab Windows viewer through a private authenticated SSH port forward. [Follow the Mac/PC pairing and fingerprint instructions](docs/remote-access.md). Full interactive installation offers an **opt-in** Remote Login step (default No). Choose Yes only if you want your Windows PC to connect, or explicitly run `./install.sh --enable-remote-login`; use `--no-remote-login` to skip. Noninteractive runs never enable SSH without the explicit flag. The optional setup checks Apple's native single-account access policy before activation and may require a native administrator prompt; if the system prevents safe setup, it leaves existing settings untouched and guides you to Sharing. It never changes firewall/router settings. Only dashboard port 8787 is forwarded; the inference APIs remain on the Mac.
 
 ## Hermes clients
 
@@ -68,13 +80,13 @@ Hermes can take actions with your macOS account’s rights; a redirected home is
 
 ## Import from the model server
 
-Windows `X:\\ExampleVolume\Models` corresponds to the share `smb://nas.example.invalid/ExampleShare`, directory `ExampleVolume/Models`, account `example-user`. You can also import after installation:
+Supply your own server hostname or IP address, SMB share name, folder path relative to that share (empty selects the share root), and account name at runtime. The importer never saves these fields as defaults or accepts a password parameter. If macOS requires a password, the native prompt handles it. For resumable partial copies, enter the same share and folder details on a later run. You can also import after installation:
 
 ```sh
 ./lab import-models --dry-run  # connect, scan, check disk space; don't copy
 ./lab import-models            # password prompt; read-only source, resumable local copy
 # Or point to the actual library if you mounted it in Finder yourself:
-./lab import-models --mounted "/Volumes/ExampleShare/ExampleVolume/Models"
+./lab import-models --mounted "/Volumes/ExampleShare/Models"
 ```
 
 Every regular file is preserved under `$AI_LAB_ROOT/models/library` with its relative path, including split weights, configs, tokenizers and image models. Copying does **not** convert formats or make every engine compatible. Fully copied files are SHA-256-verified. Reruns verify matching files and resume matching partials; a conflicting destination file is reported instead of replaced. No files are removed from the server. If the source contains symlinks, duplicate case-insensitive names, or special files, import stops rather than copying a wrong target. On a shared Mac, keep the source password out of shell history and optional Keychain storage. For models added by hand, put local GGUFs in `models/gguf/` and local Safetensors/tokenizer directories in `models/library/`.

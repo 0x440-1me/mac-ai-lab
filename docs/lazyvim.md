@@ -7,7 +7,7 @@ The complete `./install.sh` includes your separate personal editor. For the edit
 ~/.local/bin/nvim
 ```
 
-No AI install, Homebrew, shell-profile changes or admin rights are required for the standalone path. Install Apple’s Command Line Tools once (`xcode-select --install`). Use an ordinary native arm64 terminal. After obtaining this private AI Lab checkout, the installer downloads Juri’s public editor repository anonymously over HTTPS, regardless of how you cloned AI Lab. It requires no second GitHub sign-in, SSH key or token and will not attempt an authentication prompt for that repository. The full setup also accepts `--no-lazyvim`.
+No AI install, Homebrew, shell-profile changes or admin rights are required for the standalone path. Install Apple’s Command Line Tools once (`xcode-select --install`). Use an ordinary native arm64 terminal. The AI Lab and Juri’s editor repositories are public. The installer downloads the editor configuration anonymously over HTTPS, regardless of how you cloned AI Lab. It needs no GitHub sign-in, SSH key or token and will not attempt an authentication prompt for that repository. The full setup also accepts `--no-lazyvim`.
 
 ## What gets installed
 
