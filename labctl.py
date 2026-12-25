@@ -204,8 +204,50 @@ def check_platform():
     if subprocess.run(["/usr/bin/xcode-select", "-p"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
         fail("Install Apple's Command Line Tools with xcode-select --install, complete the prompts, then rerun.")
 
+def confirm_remote_login():
+    try:
+        return input("Enable macOS Remote Login (SSH, system-level setting) for your local Mac account? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+def configure_remote_login(noninteractive=False):
+    try:
+        import ssh_setup
+        return ssh_setup.configure_remote_login(noninteractive=noninteractive)
+    except RuntimeError as exc:
+        fail(str(exc))
+
+def remote_login(action, yes=False):
+    if action == "status":
+        if yes:
+            fail("--yes is only for remote-login enable")
+        import ssh_setup
+        try:
+            return ssh_setup.remote_login_status()
+        except RuntimeError as exc:
+            fail(str(exc))
+    if yes:
+        return configure_remote_login(noninteractive=not sys.stdin.isatty())
+    if not sys.stdin.isatty():
+        fail("Explicit noninteractive consent required: ./lab remote-login enable --yes")
+    if confirm_remote_login():
+        return configure_remote_login(noninteractive=False)
+    print("Remote Login unchanged.")
+
+def maybe_install_remote_login(args, full):
+    if args.enable_remote_login:
+        return configure_remote_login(noninteractive=args.noninteractive or not sys.stdin.isatty())
+    if args.no_remote_login or not full or args.noninteractive or not sys.stdin.isatty():
+        return
+    if confirm_remote_login():
+        return configure_remote_login(noninteractive=False)
+    print("Remote Login unchanged.")
+
 def install(args):
     names = list(args.engines)
+    if args.enable_remote_login and (args.lazyvim_only or args.studio_only):
+        fail("--enable-remote-login is only available with native AI installation.")
+    full = args.all or not names
     invalid = [name for name in names if name not in ENGINES]
     if invalid:
         fail("Unknown engine(s): " + ", ".join(invalid) + ". Choose from " + ", ".join(ENGINES))
@@ -238,6 +280,9 @@ def install(args):
         do_engines(names)
     else:
         print("Studio-only setup; no model engines installed.", flush=True)
+    if not args.studio_only:
+        if maybe_install_remote_login(args, full) is False:
+            print("AI Lab installed; optional Remote Login needs manual review in Sharing, see docs/remote-access.md.")
     if not args.studio_only and not args.no_import and not args.noninteractive and sys.stdin.isatty():
         try:
             answer = input("Copy all discovered source-server models into AI Lab now? [y/N] ").strip().lower()
@@ -580,11 +625,17 @@ def parser():
     i.add_argument("--all", action="store_true")
     i.add_argument("--studio-only", action="store_true")
     i.add_argument("--no-import", action="store_true")
+    ssh = i.add_mutually_exclusive_group()
+    ssh.add_argument("--enable-remote-login", action="store_true", help="Explicitly opt into system-level macOS Remote Login after native installation")
+    ssh.add_argument("--no-remote-login", action="store_true", help="Do not offer or enable macOS Remote Login (SSH)")
     i.add_argument("engines", nargs="*", metavar="ENGINE", help="One or more of: " + ", ".join(ENGINES))
     s = actions.add_parser("start"); s.add_argument("--foreground", action="store_true")
     actions.add_parser("stop")
     actions.add_parser("status")
     actions.add_parser("doctor")
+    remote = actions.add_parser("remote-login", help="Optional system-level macOS Remote Login (SSH)")
+    remote.add_argument("action", choices=("status", "enable"))
+    remote.add_argument("--yes", action="store_true", help="Explicitly consent to enabling Remote Login")
     h = actions.add_parser("hermes-ui", help="Official scoped Hermes browser UI on localhost:9120")
     h.add_argument("action", nargs="?", choices=("start", "status", "stop"), default="start")
     h.add_argument("--no-open", action="store_true")
@@ -599,7 +650,7 @@ def parser():
 def main():
     os.umask(0o077)
     # Pass-through preserves options before the first positional argument.
-    if len(sys.argv) > 1 and sys.argv[1] not in ("install", "-h", "--help"):
+    if len(sys.argv) > 1 and sys.argv[1] not in ("install", "remote-login", "-h", "--help"):
         choose_root()
     if len(sys.argv) > 1 and sys.argv[1] in ("run", "import-models"):
         cmd, args = sys.argv[1], sys.argv[2:]
@@ -624,6 +675,9 @@ def main():
         status()
     elif a.command == "doctor":
         doctor()
+    elif a.command == "remote-login":
+        if remote_login(a.action, a.yes) is False:
+            sys.exit(1)
     elif a.command == "hermes-ui":
         hermes_ui(a.action, a.no_open)
     elif a.command == "hermes-desktop":

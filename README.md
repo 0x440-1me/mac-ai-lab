@@ -46,7 +46,7 @@ All three services bind only to loopback. Configuration rejects arbitrary extra 
 
 ## Control from Windows PC
 
-Use the same Runtime Studio UI in the Ribbon AI Lab Windows viewer through a private authenticated SSH port forward. [Follow the Mac/PC pairing and fingerprint instructions](docs/remote-access.md). The installer does not enable Remote Login or open firewall ports. Only the local dashboard port 8787 is forwarded; the inference APIs remain on the Mac.
+Use the same Runtime Studio UI in the Ribbon AI Lab Windows viewer through a private authenticated SSH port forward. [Follow the Mac/PC pairing and fingerprint instructions](docs/remote-access.md). Full interactive installation offers an **opt-in** Remote Login step (default No). Choose Yes only if you want Windows PC to connect, or explicitly run `./install.sh --enable-remote-login`; use `--no-remote-login` to skip. Noninteractive runs never enable SSH without the explicit flag. The optional setup checks Apple's native single-account access policy before activation and may require a native administrator prompt; if the system prevents safe setup, it leaves existing settings untouched and guides you to Sharing. It never changes firewall/router settings. Only dashboard port 8787 is forwarded; the inference APIs remain on the Mac.
 
 ## Hermes clients
 
@@ -108,7 +108,7 @@ For a custom root give `./lab uninstall` its exact absolute path instead. Quit H
 
 Runtime assets stay under the root: `engines/` (installations and receipts), `bin/`, `models/`, `studio/` (settings and optional generated API keys), `data/hermes/`, `home/`, `config/`, `cache/`, `logs/`, `run/`. First installation pins the official llama.cpp b13708 build whose CLI was exercised, MLX-LM v0.32.2, and vLLM-Metal v0.35.0 (its corresponding native core wheel); explicit engine updates resolve current official stable release components. Receipts record versions, artifact hashes when available, and Python freeze data; transitive dependencies are not a cross-version bit-for-bit lockfile. The previous installed generation remains available on disk. Review receipts before relying on a newly released model/backend combination.
 
-**Outside the folder:** Apple's CLT and OS-generated logs, OS/Metal caches as managed by macOS, browser history/cookies, macOS Launch Services/GUI preferences, Keychain, crash reports, and any GitHub or file-share credentials you intentionally save may remain. The installer does not change normal shell profiles, install startup services or erase those items. Running arbitrary tools yourself with absolute output paths can of course create files elsewhere.
+**Outside the folder:** Apple's CLT and OS-generated logs, OS/Metal caches as managed by macOS, browser history/cookies, macOS Launch Services/GUI preferences, Keychain, crash reports, and any GitHub or file-share credentials you intentionally save may remain. The installer does not change normal shell profiles, install startup services or erase those items. The separately and explicitly enabled macOS Remote Login setting and its service access group are system-level, outside the AI Lab folder; retiring the folder does not disable SSH. To undo it, use [Remote Login Sharing settings](docs/remote-access.md#disable-or-review-remote-login) locally. Running arbitrary tools yourself with absolute output paths can of course create files elsewhere.
 
 ## Verification and references
 
