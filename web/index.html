@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#eff3ef">
+<title>Model Studio · Ribbon AI Lab</title>
+<link rel="stylesheet" href="/studio.css">
+<script defer src="/studio.js"></script>
+</head>
+<body>
+<div class="shell">
+<aside id="conversationRail" class="sidebar" aria-label="Conversations">
+  <div class="brand"><span class="brand-mark" aria-hidden="true">R<span></span></span><div>Ribbon <b>AI Lab</b><small>LOCAL INTELLIGENCE</small></div></div>
+  <div class="rail-heading">WORKSPACE <span>01</span></div>
+  <a class="rail-current" href="#studio"><span aria-hidden="true">◈</span> Model Studio <span class="rail-notch"></span></a>
+  <button class="new-chat" id="newChat">＋ <span>New conversation</span></button>
+  <div class="rail-heading conversations-label">CONVERSATIONS <span id="sessionCount">0</span></div>
+  <nav id="sessions" aria-label="Saved conversations"><p class="subtle">Your chats will appear here.</p></nav>
+  <div class="local-card"><i></i><div><strong>Private by design</strong><span>Your models. Your machine.</span></div></div>
+</aside>
+<main id="studio" class="workspace">
+  <header class="main-header">
+    <div><div class="breadcrumb">Workspace <span>/</span> Model Studio</div><h1>Model Studio<span class="title-period">.</span></h1></div>
+    <div class="header-actions"><button id="mobileChats" class="plain mobile-chat" aria-controls="conversationRail" aria-expanded="false" title="Conversations" aria-label="Conversations">☰</button><span id="engineBadge" class="status"><i></i><span>Offline</span></span><button id="mobileControls" class="plain mobile-control" aria-controls="settings" aria-expanded="false">Controls</button><button id="refresh" class="icon-btn" title="Refresh model library" aria-label="Refresh model library">↻</button></div>
+  </header>
+  <div class="notices" aria-live="polite"><div id="notice" hidden></div></div>
+  <section class="chat-area" id="chatArea" aria-label="Chat messages" aria-live="polite">
+    <div id="emptyState" class="empty">
+      <div class="empty-orbit"><span></span><span></span><span></span><div><span>◈</span></div></div>
+      <div class="eyebrow">YOUR LOCAL WORKBENCH</div>
+      <h2>Make room<br>for good ideas<span class="title-period">.</span></h2>
+      <p id="emptyDesc">Load a model to start a private conversation. No data goes to a cloud service.</p>
+      <div class="starter"><button data-prompt="Explain the architecture of a minimal Rust web server.">⌘ <span>Explain a codebase</span> <b>↗</b></button><button data-prompt="Help me plan a local AI development environment.">✳ <span>Plan a project</span> <b>↗</b></button></div>
+    </div>
+    <div id="messages" class="messages"></div>
+  </section>
+  <div class="compose-wrap">
+    <div id="metrics" class="metrics" aria-live="polite">No generation metrics yet.</div>
+    <form id="composer" class="composer">
+      <label class="sr-only" for="prompt">Message the model</label>
+      <textarea id="prompt" placeholder="Load a model to begin..." rows="2" disabled></textarea>
+      <div class="compose-bottom"><span class="compose-model" id="composeModel">No model selected</span><div><button id="stopChat" type="button" class="secondary" hidden>■ Stop</button><button id="send" type="submit" class="primary" disabled>Send <span aria-hidden="true">↑</span></button></div></div>
+    </form>
+    <div class="compose-hint">Enter to send · Shift + Enter for a new line</div>
+  </div>
+</main>
+<aside id="settings" class="inspector" aria-label="Model settings">
+  <header class="inspect-header"><div><div class="eyebrow">RUNTIME</div><h2>Engine room</h2></div><span class="engine-icon" aria-hidden="true">▦</span></header>
+  <section class="setting-panel">
+    <div class="section-head"><h3>Model library</h3><span id="modelCount" class="count">0 GGUF</span></div>
+    <label for="model">Select model</label>
+    <select id="model"><option value="">No models found</option></select>
+    <p class="subtle selected-reason" id="selectedReason" hidden></p><p class="model-path" id="modelDir">Loading library...</p>
+    <div class="field"><label for="context">Context length</label><select id="context"><option value="2048">2,048 tokens</option><option value="4096">4,096 tokens</option><option selected value="8192">8,192 tokens</option><option value="16384">16,384 tokens</option><option value="32768">32,768 tokens</option><option value="65536">65,536 tokens</option><option value="131072">131,072 tokens</option></select></div>
+    <div class="engine-buttons"><button id="load" class="primary" disabled>Load model <span>↗</span></button><button id="unload" class="secondary" disabled>Unload</button></div>
+    <p id="engineDetail" class="engine-detail">Waiting for runtime status.</p>
+  </section>
+  <section class="setting-panel generation">
+    <div class="section-head"><h3>Generation</h3><span class="subtle">SAMPLING</span></div>
+    <div class="field"><label for="temp">Temperature <span id="tempValue">0.70</span></label><input id="temp" type="range" min="0" max="2" step=".05" value=".7"><div class="range-legend"><span>Focused</span><span>Creative</span></div></div>
+    <div class="field"><label for="maxTokens">Max output tokens</label><input id="maxTokens" type="number" min="1" max="32768" value="2048" step="1"></div>
+    <div class="field"><label for="systemPrompt">System instruction</label><textarea id="systemPrompt" placeholder="Optional instruction for this chat" rows="3"></textarea></div>
+  </section>
+  <section class="setting-panel endpoint-panel">
+    <div class="section-head"><h3>API endpoint</h3><span class="subtle">LOCAL</span></div>
+    <div class="copy-field"><code id="endpoint">127.0.0.1:8080/v1</code><button id="copyEndpoint" title="Copy API endpoint" aria-label="Copy API endpoint">⎘</button></div>
+    <p class="subtle">OpenAI-compatible API</p>
+  </section>
+  <details class="logs-panel"><summary>Runtime logs <span>⌄</span></summary><button id="logsRefresh" class="plain log-refresh">Refresh logs ↻</button><pre id="logs">No logs loaded.</pre></details>
+  <footer><span>●</span> LOCAL WORKSPACE <b> / </b> LLAMA.CPP</footer>
+</aside>
+</div>
+</body>
+</html>

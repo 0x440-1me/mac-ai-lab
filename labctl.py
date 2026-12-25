@@ -1,0 +1,514 @@
+#!/usr/bin/env python3
+"""An isolated lab controller; only stdlib required. Never kills by saved PID."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import uuid
+
+REPO = Path(__file__).resolve().parent
+USER_HOME = Path(os.environ.get("AI_LAB_USER_HOME", str(Path.home()))).resolve()
+ROOT = Path(os.environ.get("AI_LAB_ROOT", str(USER_HOME / "AI-Lab"))).expanduser().resolve()
+MARKER = ROOT / ".ai-lab-owned.json"
+DIRECTORIES = (
+    "home", "bin", "envs", "tools", "python", "cache", "config", "data",
+    "state", "tmp", "packages", "engines", "logs", "run", "studio", "studio/sessions",
+    "models", "models/gguf", "models/library", "models/huggingface", "models/ollama",
+    "data/hermes", "data/hermes-desktop",
+)
+ENGINES = ("llama", "ollama", "mlx", "vllm", "hermes", "hermes-desktop")
+STUDIO_URL = "http://127.0.0.1:8787/"
+SYS_PYTHON = sys.executable
+
+class LabError(Exception):
+    pass
+
+def fail(message):
+    raise LabError(message)
+
+def nested(a, b):
+    return a == b or b in a.parents
+
+def safe_root():
+    raw = Path(os.environ.get("AI_LAB_ROOT", str(USER_HOME / "AI-Lab"))).expanduser()
+    if not raw.is_absolute():
+        fail("AI_LAB_ROOT must be an absolute path.")
+    if raw.is_symlink():
+        fail("AI_LAB_ROOT cannot be a symlink.")
+    if ROOT == Path("/") or ROOT == USER_HOME or ROOT in USER_HOME.parents:
+        fail("AI_LAB_ROOT cannot be your home directory or its ancestor.")
+    if nested(ROOT, REPO) or nested(REPO, ROOT):
+        fail("The installation root and Git checkout must be separate directories.")
+    if ROOT.exists() and os.path.ismount(ROOT):
+        fail("The installation root cannot be a mounted volume itself; use a new folder inside it.")
+    # Prevent critical OS roots and user profile directories from being taken over.
+    if ROOT in tuple(Path(p) for p in ("/Applications", "/Library", "/System", "/Users", "/Volumes", "/tmp", "/var", "/private", "/opt", "/usr", "/etc", "/bin", "/sbin")):
+        fail("Choose a dedicated subdirectory, not a system directory.")
+
+def metadata():
+    return {"format": "mac-ai-lab-v1", "root": str(ROOT), "owner": os.getuid()}
+
+def no_symlink(p):
+    if p.is_symlink():
+        fail(f"Refusing symlink in managed root: {p}")
+
+def initialize():
+    safe_root()
+    if not ROOT.exists():
+        ROOT.mkdir(parents=True, mode=0o700)
+    no_symlink(ROOT)
+    if not ROOT.is_dir() or ROOT.stat().st_uid != os.getuid():
+        fail("Root must be a directory owned by the current user.")
+    if MARKER.exists() or MARKER.is_symlink():
+        verify()
+    else:
+        if any(ROOT.iterdir()):
+            fail(f"Refusing nonempty directory without AI Lab ownership marker: {ROOT}")
+        with MARKER.open("x") as f:
+            json.dump(metadata(), f)
+            f.write("\n")
+        MARKER.chmod(0o600)
+    ROOT.chmod(0o700)
+    for name in DIRECTORIES:
+        p = ROOT / name
+        no_symlink(p)
+        p.mkdir(parents=True, exist_ok=True, mode=0o700)
+    verify()
+
+def verify():
+    safe_root()
+    no_symlink(MARKER)
+    if not ROOT.is_dir() or ROOT.stat().st_uid != os.getuid() or not MARKER.is_file():
+        fail(f"No owned AI Lab at {ROOT}. Run ./install.sh.")
+    try:
+        value = json.loads(MARKER.read_text())
+    except (OSError, ValueError):
+        fail("Invalid AI Lab ownership marker.")
+    if value != metadata():
+        fail("Ownership marker does not match this exact path and user.")
+    for name in DIRECTORIES:
+        path = ROOT / name
+        no_symlink(path)
+        if path.exists() and (not path.is_dir() or path.stat().st_uid != os.getuid() or os.path.ismount(path)):
+            fail(f"Managed directory has unexpected ownership, type, or mount: {path}")
+
+def env():
+    verify()
+    initial = dict(os.environ, AI_LAB_ROOT=str(ROOT), AI_LAB_USER_HOME=str(USER_HOME))
+    # User shell is never edited. Bash sources only the checked-in env.sh.
+    raw = subprocess.check_output(["/bin/bash", "-c", 'source "$1" && exec "$2" -B -c "import json,os; print(json.dumps(dict(os.environ)))"', "_", str(REPO / "env.sh"), SYS_PYTHON], env=initial)
+    return json.loads(raw)
+
+def write_json(path, obj):
+    no_symlink(path)
+    temp = path.with_name(path.name + "." + uuid.uuid4().hex)
+    with temp.open("x") as f:
+        json.dump(obj, f)
+    os.replace(temp, path)
+
+def read_json(path):
+    no_symlink(path)
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except ValueError as exc:
+        fail(f"Invalid state file {path}: {exc}")
+
+def file_lock(name, nonblocking=False, shared=False):
+    path = ROOT / "run" / name
+    no_symlink(path)
+    fd = os.open(str(path), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (fcntl.LOCK_NB if nonblocking else 0))
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    return fd
+
+def is_running():
+    fd = file_lock("studio.lock", nonblocking=True)
+    if fd is None:
+        return True
+    os.close(fd)
+    return False
+
+def check_platform():
+    if os.getuid() == 0:
+        fail("Run this installer as your normal non-root macOS user, not sudo.")
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        fail("Native engines require Apple Silicon macOS. For UI-only test use --studio-only.")
+    major = int(platform.mac_ver()[0].split(".")[0])
+    if major < 15:
+        fail("macOS 15 or newer is required for the full stack (particularly vLLM-Metal).")
+    if subprocess.run(["/usr/bin/xcode-select", "-p"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        fail("Install Apple's Command Line Tools with xcode-select --install, complete the prompts, then rerun.")
+
+def install(args):
+    names = list(args.engines)
+    invalid = [name for name in names if name not in ENGINES]
+    if invalid:
+        fail("Unknown engine(s): " + ", ".join(invalid) + ". Choose from " + ", ".join(ENGINES))
+    if args.studio_only and (args.all or names):
+        fail("--studio-only cannot be combined with engine names or --all.")
+    if args.all and names:
+        fail("--all cannot be combined with explicit names.")
+    if not args.studio_only:
+        check_platform()
+        names = list(ENGINES) if args.all or not names else names
+    initialize()
+    print("Owned installation root:", ROOT, flush=True)
+    print("No global shell changes. No model downloads are performed by the native engine installation.", flush=True)
+    if names:
+        do_engines(names)
+    else:
+        print("Studio-only setup; no model engines installed.", flush=True)
+    if not args.studio_only and not args.no_import and sys.stdin.isatty():
+        try:
+            answer = input("Copy all discovered source-server models into AI Lab now? [y/N] ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer in ("y", "yes"):
+            run_tool(["/bin/bash", str(REPO / "import-models.sh")])
+    print(f"Ready to open Studio: ./lab start     {STUDIO_URL}", flush=True)
+
+def ensure_hermes_stopped():
+    # Official Hermes writes gateway.pid in HERMES_HOME or a profile directory.
+    # PID probing here only detects whether a process might be alive. We never
+    # send that PID a terminating signal, as a PID could have been recycled.
+    hermes_home = ROOT / "data" / "hermes"
+    profiles = hermes_home / "profiles"
+    no_symlink(profiles)
+    candidates = [hermes_home / "gateway.pid"]
+    if profiles.is_dir():
+        for profile in profiles.iterdir():
+            no_symlink(profile)
+            if profile.is_dir():
+                candidates.append(profile / "gateway.pid")
+    for path in candidates:
+        no_symlink(path)
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text())
+            pid = data["pid"] if isinstance(data, dict) else data
+            if type(pid) is not int or not (0 < pid <= 2**31 - 1):
+                raise ValueError("invalid PID")
+        except (OSError, ValueError, KeyError, TypeError):
+            fail(f"Unknown Hermes gateway state at {path}; use its official scoped stop command before proceeding.")
+        try:
+            os.kill(pid, 0)  # liveness only, no signal
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            pass  # uncertain ownership: fail closed
+        fail(f"Hermes gateway might still be active ({path}); use ./lab hermes-ui stop first.")
+
+def do_engines(names, mode=None):
+    verify()
+    lock = file_lock("operation.lock", nonblocking=True)
+    if lock is None:
+        fail("Stop active supervised sessions and other lab operations first.")
+    try:
+        if is_running():
+            fail("Stop Studio before installing or updating engines.")
+        ensure_hermes_stopped()
+        for name in names:
+            cmd = ["/bin/bash", str(REPO / "engines.sh")] + (["--" + mode] if mode else []) + [name]
+            subprocess.run(cmd, env=env(), check=True)
+    finally:
+        os.close(lock)
+
+def run_tool(cmd):
+    verify()
+    lock = file_lock("operation.lock", nonblocking=True, shared=True)
+    if lock is None:
+        fail("An exclusive AI Lab operation is running.")
+    try:
+        subprocess.run(cmd, env=env(), check=True)
+    finally:
+        os.close(lock)
+
+def port_free(port):
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+def supervise(nonce, fd):
+    verify()
+    operation = file_lock("operation.lock", nonblocking=True, shared=True)
+    if operation is None:
+        fail("Another AI Lab operation is running.")
+    status_path = ROOT / "run" / "studio.json"
+    stop_path = ROOT / "run" / "studio-stop.json"
+    stopping = False
+    child = None
+    stopped = False
+    def ask_stop(_signal, _frame):
+        nonlocal stopping
+        stopping = True
+    signal.signal(signal.SIGTERM, ask_stop)
+    signal.signal(signal.SIGINT, ask_stop)
+    result = {"nonce": nonce, "status": "starting", "pid": os.getpid(), "url": STUDIO_URL}
+    write_json(status_path, result)
+    try:
+        if not port_free(8787):
+            fail("127.0.0.1 port 8787 already in use; Studio will not replace another server.")
+        logpath = ROOT / "logs" / "studio.log"
+        no_symlink(logpath)
+        with logpath.open("ab") as log:
+            log.write(("\n--- Studio start " + time.strftime("%Y-%m-%d %H:%M:%S") + " ---\n").encode())
+            child = subprocess.Popen([SYS_PYTHON, "-B", str(REPO / "studio.py")],
+                                     env=env(), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            while child.poll() is None:
+                if stopping or read_json(stop_path).get("nonce") == nonce:
+                    stopped = True
+                    break
+                if result["status"] == "starting" and not port_free(8787):
+                    result["status"] = "running"
+                    write_json(status_path, result)
+                time.sleep(.2)
+            if not stopped and child.poll() is not None:
+                result.update(status="failed", detail=f"Studio exited ({child.returncode}); see {logpath}")
+    except Exception as exc:
+        result.update(status="failed", detail=str(exc))
+        print(str(exc), file=sys.stderr)
+    finally:
+        if child is not None and child.poll() is None:
+            child.terminate()  # This is our own unreaped child, not a saved arbitrary PID.
+            try:
+                child.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                # Don't blindly kill the process: snapshot cleanup / owned model happens in Studio.
+                child.wait()
+        if stopped:
+            result["status"] = "stopped"
+        write_json(status_path, result)
+        os.close(operation)
+        os.close(fd)
+
+def start(foreground=False):
+    verify()
+    if not (REPO / "studio.py").exists():
+        fail("Studio code is missing from this checkout.")
+    fd = file_lock("studio.lock", nonblocking=True)
+    if fd is None:
+        print("Studio is already managed:", STUDIO_URL)
+        return
+    if not port_free(8787):
+        os.close(fd)
+        fail("Port 8787 is already occupied; no unrelated processes were changed.")
+    nonce = uuid.uuid4().hex
+    write_json(ROOT / "run" / "studio.json", {"status": "starting", "nonce": nonce, "url": STUDIO_URL})
+    if foreground:
+        print("Studio:", STUDIO_URL, "(Ctrl+C stops)", flush=True)
+        supervise(nonce, fd)
+        return
+    log_path = ROOT / "logs" / "supervisor.log"
+    no_symlink(log_path)
+    with log_path.open("ab") as log:
+        subprocess.Popen([SYS_PYTHON, "-B", str(__file__), "_supervise", nonce, str(fd)],
+                         env=dict(os.environ, AI_LAB_ROOT=str(ROOT), AI_LAB_USER_HOME=str(USER_HOME)),
+                         pass_fds=(fd,), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                         start_new_session=True)
+    os.close(fd)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        state = read_json(ROOT / "run" / "studio.json")
+        if state.get("nonce") == nonce and state.get("status") == "running":
+            print("Studio:", STUDIO_URL)
+            return
+        if state.get("nonce") == nonce and state.get("status") == "failed":
+            fail(state.get("detail", "Studio startup failed."))
+        if not is_running():
+            fail("Studio supervisor exited; see logs/supervisor.log.")
+        time.sleep(.2)
+    print("Studio startup pending; use ./lab status to check.", STUDIO_URL)
+
+def stop():
+    verify()
+    if not is_running():
+        print("Studio is already stopped.")
+        return
+    state = read_json(ROOT / "run" / "studio.json")
+    nonce = state.get("nonce")
+    if not isinstance(nonce, str) or not nonce:
+        fail("Studio control state is missing; refusing to signal any process by PID.")
+    write_json(ROOT / "run" / "studio-stop.json", {"nonce": nonce})
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline and is_running():
+        time.sleep(.2)
+    if is_running():
+        fail("Studio is still shutting down. No forced process termination was attempted.")
+    print("Studio stopped.")
+
+def status():
+    verify()
+    print("Root:", ROOT)
+    print("Studio:", json.dumps(read_json(ROOT / "run" / "studio.json")) if is_running() else "not running")
+    print("API:", "http://127.0.0.1:8080/v1")
+    for name, executable in (("llama", "llama-server"), ("ollama", "ollama"), ("mlx", "mlx_lm.server"), ("vllm", "vllm"), ("hermes", "hermes"), ("hermes-desktop", "hermes-desktop")):
+        path = ROOT / "bin" / executable
+        print(f"{name:8} {'installed' if path.is_file() and os.access(path, os.X_OK) else 'not installed'}")
+
+def doctor():
+    verify()
+    status()
+    print("Platform:", platform.platform(), platform.machine(), "Python", platform.python_version())
+    print("Home isolation:", env()["HOME"])
+    print("Storage free (GiB):", round(shutil.disk_usage(ROOT).free / 2**30, 1))
+    print("GGUF model directory:", ROOT / "models" / "gguf")
+    print("Logs:", ROOT / "logs")
+    print("Port 8787:", "available" if port_free(8787) else "occupied")
+    print("Port 8080:", "available" if port_free(8080) else "occupied")
+    print("Native engine support:", sys.platform == "darwin" and platform.machine() == "arm64")
+
+def hermes_ui(action, no_open=False):
+    verify()
+    executable = ROOT / "bin" / "hermes"
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        fail("Hermes is not installed; run ./install.sh hermes first.")
+    cmd = [str(executable)]
+    if action == "start":
+        cmd += ["webapp", "--host", "127.0.0.1", "--port", "9120"]
+        if no_open:
+            cmd += ["--no-open"]
+    elif action == "status":
+        cmd += ["webapp", "--status"]
+    else:
+        cmd += ["gateway", "stop"]
+    lock = file_lock("hermes-ui.lock", nonblocking=True)
+    if lock is None:
+        fail("Another Hermes UI is still active. Close it with Cmd+Q before switching interfaces.")
+    try:
+        run_tool(cmd)
+    finally:
+        os.close(lock)
+
+def hermes_desktop():
+    verify()
+    executable = ROOT / "bin" / "hermes-desktop"
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        fail("Native Hermes Desktop is not installed; run ./install.sh hermes first.")
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        fail("Native Hermes Desktop requires an Apple Silicon Mac.")
+    profile = ROOT / "data" / "hermes-desktop"
+    no_symlink(profile)
+    profile.mkdir(mode=0o700, exist_ok=True)
+    lock = file_lock("hermes-ui.lock", nonblocking=True)
+    if lock is None:
+        fail("Another Hermes UI is currently active.")
+    try:
+        ensure_hermes_stopped()
+        print("Launching native Hermes Desktop; Cmd+Q quits. Profile:", profile, flush=True)
+        run_tool([str(executable)])  # installer wrapper sets the supported user-data-dir itself
+    finally:
+        os.close(lock)
+
+def uninstall(exact):
+    verify()
+    if exact != str(ROOT):
+        fail(f"Explicit path must exactly match the canonical installation root: {ROOT}")
+    if not sys.stdin.isatty():
+        fail("Uninstall requires interactive confirmation.")
+    if is_running():
+        fail("Run ./lab stop first.")
+    ensure_hermes_stopped()
+    # Fail closed while known runtime endpoints are in use; they may belong to
+    # an untracked lab service or an unrelated service. Never kill them.
+    occupied = [port for port in (8000, 8080, 8081, 8082, 8787, 9120, 11434) if not port_free(port)]
+    if occupied:
+        fail("Known runtime ports in use (" + ", ".join(map(str, occupied)) + "); stop your lab services first (including ./lab hermes-ui stop). Nothing was changed.")
+    lock = file_lock("operation.lock", nonblocking=True)
+    if lock is None:
+        fail("Another managed operation is active; stop it before uninstalling.")
+    try:
+        # Keep all contents together, including models and sessions. Renaming is reversible.
+        target = ROOT.with_name(ROOT.name + ".retired-" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6])
+        print("This moves the ENTIRE AI Lab directory (models, configs, chats, logs and binaries) from")
+        print(ROOT)
+        print("to", target)
+        if input("Type the exact source path to confirm: ") != str(ROOT):
+            fail("Uninstall cancelled: confirmation did not match.")
+        verify()
+        ROOT.rename(target)
+        print("Retired root:", target)
+        print("No files were deleted. To reclaim space, review and delete that retired folder yourself.")
+    finally:
+        os.close(lock)
+
+def parser():
+    p = argparse.ArgumentParser(description="Mac AI Lab: disposable local inference stack")
+    actions = p.add_subparsers(dest="command")
+    i = actions.add_parser("install", help="Initialize or install engines without overwriting user folders")
+    i.add_argument("--all", action="store_true")
+    i.add_argument("--studio-only", action="store_true")
+    i.add_argument("--no-import", action="store_true")
+    i.add_argument("engines", nargs="*", metavar="ENGINE", help="One or more of: " + ", ".join(ENGINES))
+    s = actions.add_parser("start"); s.add_argument("--foreground", action="store_true")
+    actions.add_parser("stop")
+    actions.add_parser("status")
+    actions.add_parser("doctor")
+    h = actions.add_parser("hermes-ui", help="Official scoped Hermes browser UI on localhost:9120")
+    h.add_argument("action", nargs="?", choices=("start", "status", "stop"), default="start")
+    h.add_argument("--no-open", action="store_true")
+    actions.add_parser("hermes-desktop", help="Launch the installed native Hermes desktop app with an isolated profile")
+    u = actions.add_parser("update"); u.add_argument("engines", nargs="+", choices=ENGINES)
+    b = actions.add_parser("rollback"); b.add_argument("engines", nargs="+", choices=ENGINES)
+    r = actions.add_parser("run"); r.add_argument("args", nargs=argparse.REMAINDER)
+    m = actions.add_parser("import-models"); m.add_argument("args", nargs=argparse.REMAINDER)
+    a = actions.add_parser("uninstall"); a.add_argument("exact_path")
+    return p
+
+def main():
+    os.umask(0o077)
+    # Pass-through preserves options before the first positional argument.
+    if len(sys.argv) > 1 and sys.argv[1] in ("run", "import-models"):
+        cmd, args = sys.argv[1], sys.argv[2:]
+        if args and args[0] == "--":
+            args = args[1:]
+        if cmd == "run" and not args:
+            fail("Usage: ./lab run COMMAND [ARGUMENTS...]")
+        return run_tool(args if cmd == "run" else ["/bin/bash", str(REPO / "import-models.sh"), *args])
+    if len(sys.argv) == 4 and sys.argv[1] == "_supervise":
+        return supervise(sys.argv[2], int(sys.argv[3]))
+    p = parser()
+    a = p.parse_args()
+    if not a.command:
+        p.print_help()
+    elif a.command == "install":
+        install(a)
+    elif a.command == "start":
+        start(a.foreground)
+    elif a.command == "stop":
+        stop()
+    elif a.command == "status":
+        status()
+    elif a.command == "doctor":
+        doctor()
+    elif a.command == "hermes-ui":
+        hermes_ui(a.action, a.no_open)
+    elif a.command == "hermes-desktop":
+        hermes_desktop()
+    elif a.command in ("update", "rollback"):
+        check_platform(); do_engines(a.engines, mode=a.command)
+    elif a.command == "uninstall":
+        uninstall(a.exact_path)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (LabError, OSError, subprocess.CalledProcessError) as exc:
+        print(f"AI Lab: {exc}", file=sys.stderr)
+        sys.exit(1)
