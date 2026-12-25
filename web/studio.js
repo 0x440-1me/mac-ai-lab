@@ -130,8 +130,8 @@ function renderModels(){
   for(const m of list){
     const row=document.createElement("article");row.className="model-row";const icon=document.createElement("span");icon.className="model-icon";icon.textContent="◈";const body=document.createElement("div"),title=document.createElement("b"),detail=document.createElement("small");title.textContent=m.name||m.id;
     detail.textContent=[m.format==="gguf"&&engine==="vllm"?"GGUF · experimental":m.kind||m.architecture|| (engine==="llama"?"GGUF":"MLX / HF"),Number.isFinite(m.bytes)?fmtBytes(m.bytes):"",m.shards>1?m.shards+" shards":"",m.reason||""].filter(Boolean).join(" · ");body.append(title,detail);
-    const button=document.createElement("button");button.className="secondary model-use";button.textContent=m.eligible===false?"Unavailable":"Use model";button.disabled=m.eligible===false||busy;
-    button.addEventListener("click",()=>{const field=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id");if(!field){tell("This runtime has no model selector.");return;}s.draft[field.key]=m.id;if(engine!=="llama")s.draft.source=engine==="vllm"&&m.format==="gguf"?"gguf":"local";renderSettings();renderActions();setView("settings");});row.append(icon,body,button);rows.append(row);
+    const button=document.createElement("button");button.className="secondary model-use";button.textContent=m.eligible===false?"Unavailable":"Use model";button.dataset.modelEligible=String(m.eligible!==false);button.disabled=m.eligible===false||busy;
+    button.addEventListener("click",()=>{if(busy||m.eligible===false||s!==current())return;const field=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id");if(!field){tell("This runtime has no model selector.");return;}s.draft[field.key]=m.id;if(engine!=="llama")s.draft.source=engine==="vllm"&&m.format==="gguf"?"gguf":"local";renderSettings();renderActions();setView("settings");});row.append(icon,body,button);rows.append(row);
   }
   if(!list.length){const empty=document.createElement("div");empty.className="empty-models";const title=document.createElement("strong");title.textContent=s.models.length?"No matching models":"No models found";const body=document.createElement("p");body.textContent=s.models.length?"Try another filter.":engine==="llama"?"Place supported GGUF files in the lab model directory, then rescan." :engine==="vllm"?"Place supported local MLX/Hugging Face model folders or eligible experimental GGUFs in the lab model directory, then rescan.":"Place supported MLX/Hugging Face model folders in the lab model directory, then rescan.";empty.append(title,body);rows.append(empty);}
 }
@@ -161,6 +161,10 @@ function renderActions(){
  $("stop").disabled=busy||(!running&&!(st.status==="failed"||st.status==="error"));
  $("refresh").disabled=busy;
  document.querySelectorAll("button[data-engine]").forEach(x=>x.disabled=busy);
+ // Catalog rows may be rebuilt during a busy refresh. Recompute their
+ // controls after every busy transition without enabling incompatible models.
+ $("scanModels").disabled=busy;
+ document.querySelectorAll("button.model-use").forEach(x=>x.disabled=busy||x.dataset.modelEligible!=="true");
  $("actionTitle").textContent=invalid?"Fix invalid settings":dirty?"Unsaved configuration":restart?"Restart required":running?"Server configured":"Configuration synced";
  $("actionDetail").textContent=invalid?"Check the bounded values in the settings form.":dirty?"Save settings or apply when starting the server.":restart?"Stop server, then start again to apply saved settings.":"Stored inside the AI Lab workspace.";
 }
