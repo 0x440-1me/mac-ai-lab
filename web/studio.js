@@ -45,7 +45,7 @@ async function readAll(target=engine,discard=false){
   const [c,m,st]=await Promise.all([api("config",target),api("models",target,undefined,true),api("status",target)]);
   if(target!==engine||old!==seq)return;
   readConfig(c,s,discard);s.models=Array.isArray(m)?m:m.models||[];
-  s.modelDir=m.model_dir||s.modelDir;s.root=c.root||st.root||s.root;
+  s.modelDir=m.model_dir||s.modelDir;
   s.status=st.engine&&typeof st.engine==="object"?st.engine:st;
   renderAll();
 }
@@ -67,7 +67,6 @@ function renderTitle(){
   $("engineEyebrow").textContent=m.eyebrow;$("heroDescription").textContent=m.description;$("heroGlyph").textContent=m.glyph;$("logTitle").textContent=m.log;
   
   document.querySelectorAll("[data-engine]").forEach(el=>el.classList.toggle("active",el.dataset.engine===engine));
-  $("rootPath").textContent=current().root||current().modelDir||"AI-Lab";
 }
 function renderView(){
   for(const v of ["settings","models","logs"]){$(v+"View").hidden=v!==view;}
@@ -196,5 +195,5 @@ $("refreshLogs").addEventListener("click",()=>loadLogs());$("copyLogs").addEvent
 $("copyEndpoint").addEventListener("click",()=>copy($("endpoint").textContent));
 $("revealKey").addEventListener("click",reveal);$("copyKey").addEventListener("click",()=>{if(revealedKey)copy(revealedKey);});
 window.addEventListener("beforeunload",e=>{if(Object.values(stores).some(s=>!equal(s.settings,s.draft))){e.preventDefault();e.returnValue="";}});
-async function init(){renderAll();try{const j=await api("state");for(const s of Object.values(stores))s.root=j.root;}catch{}await refresh();await poll();setInterval(poll,2500);}
+async function init(){renderAll();await refresh();await poll();setInterval(poll,2500);}
 init();

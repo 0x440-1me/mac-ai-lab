@@ -47,6 +47,8 @@ with tempfile.TemporaryDirectory(prefix="studio-control-fixture-") as tmp:
         expect(p.locator("#start")).to_be_disabled()
         expect(p.locator("#engineBadge")).to_contain_text("Not installed")
         assert p.locator("#prompt").count()==0 and p.locator("#composer").count()==0
+        assert p.locator("#sidebar .local-card,#sidebar #rootPath").count()==0
+        assert tmp not in p.locator("#sidebar").inner_text()
         p.screenshot(path=shots/"runtime-empty-llama.png")
         # Test a local model picker and explicitly incompatible metadata, then load fake process.
         gguf(app.dir/"gguf"/"Fixture-Only.gguf")
@@ -127,6 +129,9 @@ with tempfile.TemporaryDirectory(prefix="studio-control-fixture-") as tmp:
         p.screenshot(path=shots/"runtime-vllm-gguf.png")
         p.set_viewport_size({"width":390,"height":844})
         p.locator("#mobileNav").click();expect(p.locator("#sidebar")).to_be_visible()
+        assert p.locator("#sidebar .local-card,#sidebar #rootPath").count()==0
+        assert tmp not in p.locator("#sidebar").inner_text()
+        p.screenshot(path=shots/"runtime-mobile-sidebar.png")
         p.locator("[data-engine='llama']").click()
         expect(p.locator("#engineTitle")).to_have_text("llama.cpp.")
         assert p.evaluate("document.documentElement.scrollWidth===innerWidth")
