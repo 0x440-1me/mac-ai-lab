@@ -40,6 +40,7 @@
     </nav>
     <section id="settingsView" class="view">
       <div class="view-heading"><div><h2>Server settings</h2><p>Changes stay in this lab. Save configuration or apply it on the next start.</p></div><span id="dirtyBadge" class="tag" hidden>Unsaved changes</span></div>
+      <div id="profileEditor" class="profile-editor" hidden><div><strong id="profileTitle">Model defaults</strong><small>Only this model’s inference settings will be saved. Shared port, LAN, keys and idle TTL are unchanged; changes apply next load.</small></div><button id="closeProfileEditor" class="secondary">Back to library</button></div>
       <div class="presets" id="presets" hidden><div><strong>Quick profiles</strong><span>Start with a tuned configuration.</span></div><div id="presetButtons" class="preset-buttons"></div></div>
       <div class="settings-tools"><label class="search-label"><span>⌕</span><input id="settingsSearch" placeholder="Find any setting" type="search" aria-label="Find any setting"></label><button id="expandAdvanced" type="button" class="secondary">Show advanced</button><span id="settingsCount" class="subtle"></span></div><div id="settingsGroups" class="setting-grid"><div class="loading-block">Loading runtime settings…</div></div>
     </section>

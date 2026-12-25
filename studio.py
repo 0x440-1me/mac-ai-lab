@@ -15,6 +15,8 @@ from vllm_engine import VLLMEngine
 from mlx_engine import MLXEngine
 from lan_bridge import LanBridge
 from model_gateway import Aliases, Gateway
+from model_profiles import Profiles, IDENTITY
+from model_tuning import for_model
 
 WEB=Path(__file__).resolve().parent/"web"
 LOOP="127.0.0.1"
@@ -31,18 +33,42 @@ class Studio:
         self.lock=threading.RLock()
         self.engines={"llama":LlamaEngine(self.root,engine_port),"vllm":VLLMEngine(self.root,vllm_port),"mlx":MLXEngine(self.root,mlx_port)}
         self.aliases={name:Aliases(self.root,name,engine) for name,engine in self.engines.items()}
+        self.profiles={name:Profiles(self.root,name,engine) for name,engine in self.engines.items()}
         self.gateways={}
     def engine(self,name):
         if not isinstance(name,str) or name not in self.engines:raise ValueError("Choose llama, vllm or mlx")
         return self.engines[name]
+    def configuration(self,name):
+        engine=self.engine(name);result=engine.configuration();profiles=self.profiles[name];settings=result["settings"]
+        row=profiles.local(settings.get("model"),settings.get("source"))
+        if row:result["settings"]=profiles.merge(settings,row["id"],row)
+        result["profile_keys"]=sorted(profiles.keys)
+        return result
+    def merge_configuration(self,name,settings):
+        engine=self.engine(name);profiles=self.profiles[name];base=self.configuration(name)["settings"]
+        edited={**base,**settings};row=profiles.local(edited.get("model"),edited.get("source"))
+        if row:
+            overrides={k:v for k,v in settings.items() if k in profiles.keys}
+            candidate=profiles.merge(edited,row["id"],row,overrides)
+            candidate=engine.validate(candidate,base)
+            validated=profiles.validate(row["id"],row,{k:candidate[k] for k in profiles.keys},candidate)
+            return candidate,row,validated
+        return engine.validate(edited,base),None,None
     def engine_state(self,name):
-        engine=self.engine(name);result=engine.state();gateway=self.gateways.get(name)
-        enabled=engine.configuration()["settings"].get("lan_enabled",False)
+        engine=self.engine(name);result=engine.state();gateway=self.gateways.get(name);profiles=self.profiles[name]
+        result["settings"]=self.configuration(name)["settings"]
+        enabled=result["settings"].get("lan_enabled",False)
+        active=result.get("active_settings")
+        if active:
+            row=profiles.local(active.get("model"),active.get("source"))
+            if row:
+                profile=profiles.get(row["id"],row)
+                result["profile_pending"]=any(active.get(k)!=v for k,v in profile.items())
         if not gateway:return {**result,"lan":self.lan.status(name,enabled),"catalog":{"armed":False}}
         result["lan"]=gateway.lan_status(enabled);result["catalog"]=gateway.status()
         result["endpoint"]=f"http://{LOOP}:{gateway.settings['port']}/v1"
         result["auth_enabled"]=bool(gateway.settings.get("api_key_enabled"))
-        result["needs_restart"]=gateway.settings!=result["settings"]
+        result["needs_restart"]=any(gateway.settings.get(k)!=v for k,v in result["settings"].items() if k not in profiles.keys and k not in IDENTITY)
         if result["status"]=="offline":
             result.update(status="idle",detail="Gateway is ready; models load on demand.",active_settings=dict(gateway.settings),model=None)
         return result
@@ -110,25 +136,33 @@ class Handler(BaseHTTPRequestHandler):
             u=urlsplit(self.path);path=u.path
             if not post:
                 if path=="/api/state":return self.response(200,self.app.state())
-                if path in ("/api/status","/api/config","/api/logs","/api/models"):
+                if path in ("/api/status","/api/config","/api/logs","/api/models","/api/model-profile","/api/model-tune"):
                     query=parse_qs(u.query,max_num_fields=8)
-                    name=query.get("engine",["llama"])[0];eng=self.app.engine(name)
+                    name=query.get("engine",["llama"])[0];eng=self.app.engine(name);profiles=self.app.profiles[name]
                     if path=="/api/status":return self.response(200,{**self.app.engine_state(name),"csrf":self.app.token})
-                    if path=="/api/config":return self.response(200,{**eng.configuration(),"csrf":self.app.token})
+                    if path=="/api/config":return self.response(200,{**self.app.configuration(name),"csrf":self.app.token})
                     if path=="/api/logs":return self.response(200,{"logs":eng.logs()})
-                    return self.response(200,{"models":self.app.aliases[name].studio_rows(query.get("refresh",["0"])[0]=="1"),"model_dir":str(self.app.dir)})
+                    if path in ("/api/model-profile","/api/model-tune"):
+                        key=query.get("model",[""])[0];row=profiles.rows(True).get(key)
+                        if not row:raise ValueError("Choose an installed compatible model")
+                        if path=="/api/model-profile":return self.response(200,profiles.profile(key,row))
+                        return self.response(200,for_model(name,eng,row,profiles.get(key,row)))
+                    rows=self.app.aliases[name].studio_rows(query.get("refresh",["0"])[0]=="1")
+                    return self.response(200,{"models":profiles.decorate(rows),"model_dir":str(self.app.dir)})
                 files={"/":("index.html","text/html; charset=utf-8"),"/studio.css":("studio.css","text/css; charset=utf-8"),"/studio.js":("studio.js","text/javascript; charset=utf-8"),"/icon.svg":("icon.svg","image/svg+xml")}
                 if path in files:
                     name,mime=files[path];return self.response(200,(WEB/name).read_bytes(),mime)
             else:
-                if path not in ("/api/config","/api/load","/api/unload","/api/key","/api/lan-key","/api/model-alias"):return self.response(404,{"error":"Not found"})
+                if path not in ("/api/config","/api/load","/api/unload","/api/key","/api/lan-key","/api/model-alias","/api/model-profile"):return self.response(404,{"error":"Not found"})
                 if self.headers.get_content_type()!="application/json":raise ValueError("Expected JSON")
                 n=integer(int(self.headers.get("Content-Length","0")),1,MAX_REQUEST,"request length")
                 d=json.loads(self.rfile.read(n))
-                if not isinstance(d,dict) or set(d)-({"engine","model","alias"} if path=="/api/model-alias" else {"engine","settings"}):raise ValueError("Expected engine with optional settings object")
+                if not isinstance(d,dict) or set(d)-({"engine","model","alias"} if path=="/api/model-alias" else {"engine","model","settings"} if path=="/api/model-profile" else {"engine","settings"}):raise ValueError("Expected engine with optional settings object")
                 name=d.get("engine")
                 eng=self.app.engine(name)
                 with self.app.lock:
+                    if path=="/api/model-profile":
+                        return self.response(200,self.app.profiles[name].save(d.get("model"),d.get("settings")))
                     if path=="/api/model-alias":
                         if self.app.gateways.get(name) or eng.proc and eng.proc.poll() is None:
                             raise ValueError("Stop this runtime before changing model aliases")
@@ -154,23 +188,32 @@ class Handler(BaseHTTPRequestHandler):
                         if port==other_settings["port"] or state.get("active_settings") and port==state["active_settings"]["port"] or other_gateway and port==other_gateway.settings["port"]:raise ValueError("Port belongs to "+other_name+" (configured or running)")
                     settings=self.app.config_alias(name,settings)
                     gateway=self.app.gateways.get(name)
+                    merged,row,profile=self.app.merge_configuration(name,settings)
                     if path=="/api/load":
                         if gateway:raise ValueError("Gateway is already running; stop before applying changed settings")
-                        merged=eng.validate(settings,eng.configuration()['settings'])
                         if merged.get("lan_enabled"):self.app.assert_lan_available(name)
                         if merged.get("model_catalog_enabled"):
                             if eng.proc and eng.proc.poll() is None:raise ValueError("Stop model before starting managed catalog")
                             if not eng.state()["installed"]:raise ValueError("Runtime is not installed")
-                            eng.config(merged);gateway=Gateway(self.app.root,name,eng,self.app.aliases[name],merged)
+                            if row:self.app.profiles[name].save(row["id"],profile,row,merged)
+                            eng.config(merged)
+                            gateway=Gateway(self.app.root,name,eng,self.app.aliases[name],merged,self.app.profiles[name])
                             try:gateway.start(merged.get("lan_enabled"))
                             except BaseException:gateway.shutdown();raise
                             self.app.gateways[name]=gateway
                         else:
-                            eng.load(settings);self.app.lan.start(name,eng)
+                            if row:self.app.profiles[name].save(row["id"],profile,row,merged)
+                            eng.load(merged)
+                            self.app.lan.start(name,eng)
                         return self.response(200,{"ok":True})
-                    eng.config(settings)
-                    saved=eng.configuration()["settings"]
+                    if row:self.app.profiles[name].save(row["id"],profile,row,merged)
+                    eng.config(merged)
+                    saved=self.app.configuration(name)["settings"]
                     if gateway:
+                        # One object replacement publishes consistent identity
+                        # to concurrent gateway readers without touching common
+                        # listener settings or interrupting an in-flight load.
+                        gateway.settings={**gateway.settings,**{k:saved[k] for k in IDENTITY if k in saved}}
                         if gateway.settings["idle_ttl_minutes"]!=saved["idle_ttl_minutes"]:
                             gateway.set_ttl(saved["idle_ttl_minutes"])
                         if not saved.get("lan_enabled"):

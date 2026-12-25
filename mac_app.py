@@ -16,7 +16,7 @@ APP_NAME = "Ribbon AI Lab.app"
 BUNDLE_ID = "com.ribbon.ailab"
 EXECUTABLE = "RibbonAILab"
 FORMAT = "ribbon-ai-lab-app-v1"
-RUNTIME_FILES = ("labctl.py", "studio.py", "llama_engine.py", "mlx_engine.py", "vllm_engine.py", "gguf_catalog.py", "lan_bridge.py", "model_gateway.py", "env.sh",
+RUNTIME_FILES = ("labctl.py", "studio.py", "llama_engine.py", "mlx_engine.py", "vllm_engine.py", "gguf_catalog.py", "lan_bridge.py", "model_gateway.py", "model_profiles.py", "model_tuning.py", "env.sh",
                  "web/index.html", "web/studio.js", "web/studio.css", "web/icon.svg")
 BUILD_FILES = ("mac_app.py", "native/main.swift", "native/RibbonAI.icns")
 

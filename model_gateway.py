@@ -96,8 +96,12 @@ class GatewayServer(lan.Server):
         return self.gateway.local_key() if self.local else lan.read_key(self.keyfile)
 
 class Gateway:
-    def __init__(self,root,name,engine,aliases,settings):
+    def __init__(self,root,name,engine,aliases,settings,profiles=None):
         self.root=Path(root);self.name=name;self.engine=engine;self.aliases=aliases
+        if profiles is None:
+            from model_profiles import Profiles
+            profiles=Profiles(root,name,engine)
+        self.profiles=profiles
         self.settings=dict(settings);self.lock=threading.RLock();self.stopping=threading.Event()
         self.local=None;self.remote=None;self.threads=[]
         self.inflight=0;self.model=None;self.active_alias=None;self.ready=False;self.last_done=None;self.uncertain=False;self.ttl_seconds=self.settings["idle_ttl_minutes"]*60
@@ -155,7 +159,11 @@ class Gateway:
         # vLLM GGUF requires separately validated matching tokenizer configuration.
         # Other installed GGUFs are listed in the local Studio but not remotely loadable.
         if self.name=="vllm" and row.get("format")=="gguf":
-            return self.settings.get("source")=="gguf" and key==self.settings.get("model") and self.settings.get("tokenizer_source")=="local" and bool(self.settings.get("tokenizer"))
+            try:
+                profile=self.profiles.get(key,row)
+                if profile.get("tokenizer_source")!="local" or not profile.get("tokenizer"):return False
+                self.engine.tokenizer_path(profile["tokenizer"],row.get("architecture"));return True
+            except (ValueError,OSError,TypeError):return False
         return True
     def catalog(self):
         rows,aliases=self.aliases.mapping()
@@ -173,19 +181,10 @@ class Gateway:
         if len(matches)!=1:raise ValueError("Unknown or unavailable model alias; use /v1/models")
         return matches[0][0],matches[0][1],alias
     def launch_settings(self,key,row,alias):
-        cfg={**self.settings,"model":key}
-        selected=self.settings.get("model")==key
-        if self.name=="llama":
-            cfg["alias"]=alias
-            if not selected:
-                cfg.update(mmproj="",lora="",draft_model="",template_file="",spec_type="none",reasoning_format="auto")
-            if isinstance(row.get("context_length"),int) and cfg["ctx_size"]>row["context_length"]:cfg["ctx_size"]=row["context_length"]
-        elif self.name=="vllm":
-            cfg.update(source="gguf" if row.get("format")=="gguf" else "local",served_model_name=alias,hf_offline=True)
-            if not selected:cfg.update(tokenizer="",tokenizer_source="local",tool_call_parser="none",reasoning_parser="none")
-            if isinstance(row.get("context_length"),int):cfg["max_model_len"]=max(512,min(cfg["max_model_len"],row["context_length"]))
-        else:
-            cfg.update(source="local",hf_offline=True)
+        cfg=self.profiles.merge(self.settings,key,row)
+        if self.name=="llama":cfg["alias"]=alias
+        elif self.name=="vllm":cfg["served_model_name"]=alias
+        if self.name!="llama":cfg["hf_offline"]=True
         return cfg
     def _wait_ready(self):
         deadline=time.monotonic()+LOAD_TIMEOUT
