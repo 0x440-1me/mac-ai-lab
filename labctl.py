@@ -30,9 +30,10 @@ DIRECTORIES = (
 ENGINES = ("llama", "mlx", "vllm", "hermes", "hermes-desktop")
 STUDIO_URL = "http://127.0.0.1:8787/"
 LLAMA_PORT = 8080
+MLX_PORT = 8081
 VLLM_PORT = 8082
 STUDIO_PORT = 8787
-SHUTDOWN_SECONDS = 40
+SHUTDOWN_SECONDS = 50
 SYS_PYTHON = sys.executable
 
 class LabError(Exception):
@@ -327,11 +328,11 @@ def dashboard_state():
         engines = state.get("engines")
         if state.get("root") != str(ROOT) or not isinstance(engines, dict):
             return None
-        if not all(isinstance(engines.get(name), dict) for name in ("llama", "vllm")):
+        if not all(isinstance(engines.get(name), dict) for name in ("llama", "vllm", "mlx")):
             return None
         # Readiness checks and CLI output deliberately omit the dashboard's
         # CSRF token and any unrelated state.
-        return {name: engines[name] for name in ("llama", "vllm")}
+        return {name: engines[name] for name in ("llama", "vllm", "mlx")}
     except (OSError, http.client.HTTPException, ValueError, AttributeError):
         return None
     finally:
@@ -453,7 +454,7 @@ def stop():
     final = read_json(ROOT / "run" / "studio.json")
     if final.get("nonce") != nonce or final.get("status") != "stopped":
         fail(final.get("detail", "Dashboard shutdown could not be confirmed; review the logs."))
-    print("Dashboard and its managed llama.cpp / vLLM servers stopped.")
+    print("Dashboard and its managed llama.cpp / vLLM / MLX-LM servers stopped.")
 
 def status():
     verify()
@@ -464,7 +465,7 @@ def status():
     if state.get("detail"):
         print("Last dashboard detail:", state["detail"])
     engine_states = dashboard_state() if active else None
-    for name, port in (("llama", LLAMA_PORT), ("vllm", VLLM_PORT)):
+    for name, port in (("llama", LLAMA_PORT), ("vllm", VLLM_PORT), ("mlx", MLX_PORT)):
         info = engine_states.get(name, {}) if engine_states else {}
         endpoint = info.get("endpoint") or f"http://127.0.0.1:{port}/v1"
         label = info.get("status", "not reporting" if active else "not managed by dashboard")
@@ -488,6 +489,7 @@ def doctor():
     print("Logs:", ROOT / "logs")
     print("Port 8787:", "available" if port_free(8787) else "occupied")
     print("Port 8080 (default llama.cpp):", "available" if port_free(LLAMA_PORT) else "occupied")
+    print("Port 8081 (default MLX-LM):", "available" if port_free(MLX_PORT) else "occupied")
     print("Port 8082 (default vLLM):", "available" if port_free(VLLM_PORT) else "occupied")
     print("Port 9120 (Hermes browser):", "available" if port_free(9120) else "occupied")
     print("Native engine support:", sys.platform == "darwin" and platform.machine() == "arm64")

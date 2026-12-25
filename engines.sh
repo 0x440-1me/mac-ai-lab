@@ -256,7 +256,12 @@ case "$kind" in
     ;;
   mlx)
     venv 3.12
-    uv pip install --python "$PY" mlx-lm
+    if [ "$mode" = install ]; then
+      # Native server controller is validated against this published CLI contract.
+      uv pip install --python "$PY" "mlx-lm==0.32.2"
+    else
+      uv pip install --python "$PY" mlx-lm
+    fi
     freeze
     target="$dest/venv/bin/mlx_lm.server"
     "$target" --help > "$dest/help.txt"

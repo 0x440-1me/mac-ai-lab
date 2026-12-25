@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Ribbon AI Lab">
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#2F7356"/><stop offset="1" stop-color="#153D30"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0.12" y1="0" x2="0.9" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#F1F8E9"/><stop offset="1" stop-color="#B7DFC3"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#surface)"/>
+  <rect x="11" y="11" width="490" height="490" rx="98" fill="none" stroke="#CFEDD0" stroke-opacity=".11" stroke-width="3"/>
+  <g fill="none" stroke="#8AB59C" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" opacity=".88">
+    <path d="M104 165H81V126H112"/><circle cx="119" cy="126" r="6" fill="#8AB59C" stroke="none"/>
+    <path d="M408 165H431V126H400"/><circle cx="393" cy="126" r="6" fill="#8AB59C" stroke="none"/>
+    <path d="M104 347H81V386H112"/><circle cx="119" cy="386" r="6" fill="#8AB59C" stroke="none"/>
+    <path d="M408 347H431V386H400"/><circle cx="393" cy="386" r="6" fill="#8AB59C" stroke="none"/>
+  </g>
+  <rect x="108" y="108" width="296" height="296" rx="76" fill="#173F30" fill-opacity=".28" stroke="#7AB294" stroke-width="5" stroke-opacity=".76"/>
+  <path d="M247 244C214 189 170 160 146 180c-20 17-15 48 10 70 23 20 62 23 91 6v-12Zm18 0c33-55 77-84 101-64 20 17 15 48-10 70-23 20-62 23-91 6v-12Z" fill="url(#ribbon)"/>
+  <path d="M244 256 196 354l-14-31-33 10 69-79m50 2 48 98 14-31 33 10-69-79" fill="url(#ribbon)" stroke="#DAEDD6" stroke-width="3" stroke-linejoin="round"/>
+  <rect x="237" y="227" width="38" height="50" rx="16" fill="#EAF4DD" stroke="#A5D2AE" stroke-width="3"/>
+  <path d="M158 200c9-10 27-2 44 15m152-15c-9-10-27-2-44 15" fill="none" stroke="#FAFCF2" stroke-width="5" stroke-linecap="round" opacity=".86"/>
+  <circle cx="360" cy="146" r="12" fill="#C5E5AC"/>
+</svg>

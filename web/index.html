@@ -3,16 +3,17 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#edf3ed"><title>Runtime Studio · Ribbon AI Lab</title>
-<link rel="stylesheet" href="/studio.css"><script defer src="/studio.js"></script>
+<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/studio.css"><script defer src="/studio.js"></script>
 </head>
 <body>
 <div class="shell">
 <aside id="sidebar" class="sidebar" aria-label="Runtime navigation">
-  <div class="brand"><span class="brand-mark">R<span></span></span><div>Ribbon <b>AI Lab</b><small>LOCAL INTELLIGENCE</small></div></div>
+  <div class="brand"><img class="brand-mark" src="/icon.svg" alt="" width="35" height="35"><div>Ribbon <b>AI Lab</b><small>LOCAL INTELLIGENCE</small></div></div>
   <section class="work-nav">
-    <div class="rail-heading">RUNTIMES <span>02</span></div>
+    <div class="rail-heading">RUNTIMES <span>03</span></div>
     <button class="engine-nav active" data-engine="llama"><span class="nav-icon">◈</span><span>llama.cpp<small>Native · GGUF</small></span><i id="llamaDot" class="dot"></i></button>
     <button class="engine-nav" data-engine="vllm"><span class="nav-icon">▦</span><span>vLLM Metal<small>Native · MLX / HF / GGUF</small></span><i id="vllmDot" class="dot"></i></button>
+    <button class="engine-nav" data-engine="mlx"><span class="nav-icon">⊞</span><span>MLX-LM<small>Native · Apple Silicon</small></span><i id="mlxDot" class="dot"></i></button>
   </section>
   <section class="work-nav">
     <div class="rail-heading">MANAGE</div>
@@ -66,7 +67,7 @@
   <section class="setting-panel">
     <div class="section-head"><h3>API endpoint</h3><span class="subtle">LOCAL</span></div>
     <div class="copy-field"><code id="endpoint">Not available</code><button id="copyEndpoint" title="Copy API endpoint" aria-label="Copy API endpoint">⎘</button></div>
-    <p class="subtle" id="apiAlias">OpenAI-compatible API for your local tools.</p><div id="keyPanel" class="key-panel" hidden><button id="revealKey" class="secondary full">Reveal API key</button><div id="keyValue" class="copy-field" hidden><code id="apiKey"></code><button id="copyKey" title="Copy API key" aria-label="Copy API key">⎘</button></div></div>
+    <p class="subtle" id="apiAlias">OpenAI-compatible API for your local tools.</p><p class="subtle host-note">Mac-local inference endpoint. The remote viewer forwards only Studio; use trusted Mac-local API clients.</p><div id="keyPanel" class="key-panel" hidden><button id="revealKey" class="secondary full">Reveal API key</button><div id="keyValue" class="copy-field" hidden><code id="apiKey"></code><button id="copyKey" title="Copy API key" aria-label="Copy API key">⎘</button></div></div>
   </section>
   <section class="setting-panel memory-panel">
     <div class="section-head"><h3>Model memory</h3><span class="subtle">ESTIMATE</span></div>

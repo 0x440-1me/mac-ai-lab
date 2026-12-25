@@ -68,10 +68,11 @@ class LifecycleTest(unittest.TestCase):
         proc = self.cli("lab", "hermes-ui")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("Hermes is not installed", proc.stderr)
-    def test_dashboard_state_requires_both_engines_and_matching_root(self):
+    def test_dashboard_state_requires_all_engines_and_matching_root(self):
         replies = {"root": str(self.root), "csrf": "not for the CLI", "engines":
                    {"llama": {"status":"offline", "endpoint":"http://127.0.0.1:8080/v1"},
-                    "vllm": {"status":"offline", "endpoint":"http://127.0.0.1:8082/v1"}}}
+                    "vllm": {"status":"offline", "endpoint":"http://127.0.0.1:8082/v1"},
+                   "mlx": {"status":"offline", "endpoint":"http://127.0.0.1:8081/v1"}}}
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -85,12 +86,12 @@ class LifecycleTest(unittest.TestCase):
         try:
             with mock.patch.object(labctl, "STUDIO_PORT", server.server_address[1]), mock.patch.object(labctl, "ROOT", self.root):
                 state = labctl.dashboard_state()
-                self.assertEqual(set(state), {"llama", "vllm"})
+                self.assertEqual(set(state), {"llama", "vllm", "mlx"})
                 self.assertEqual(state["vllm"]["endpoint"], "http://127.0.0.1:8082/v1")
                 replies["root"] = "/unexpected"
                 self.assertIsNone(labctl.dashboard_state())
                 replies["root"] = str(self.root)
-                replies["engines"].pop("vllm")
+                replies["engines"].pop("mlx")
                 self.assertIsNone(labctl.dashboard_state())
         finally:
             server.shutdown()

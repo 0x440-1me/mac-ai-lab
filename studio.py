@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, parse_qs
 from gguf_catalog import card, integer
 from llama_engine import LlamaEngine
 from vllm_engine import VLLMEngine
+from mlx_engine import MLXEngine
 
 WEB=Path(__file__).resolve().parent/"web"
 LOOP="127.0.0.1"
@@ -20,21 +21,24 @@ ENGINE_PORT=8080
 MAX_REQUEST=128*1024
 
 class Studio:
-    def __init__(self,root,engine_port=ENGINE_PORT,vllm_port=8082):
+    def __init__(self,root,engine_port=ENGINE_PORT,vllm_port=8082,mlx_port=8081):
         self.root=Path(root).resolve()
         self.dir=self.root/"models"
         self.token=secrets.token_urlsafe(32)
         self.lock=threading.RLock()
-        self.engines={"llama":LlamaEngine(self.root,engine_port),"vllm":VLLMEngine(self.root,vllm_port)}
+        self.engines={"llama":LlamaEngine(self.root,engine_port),"vllm":VLLMEngine(self.root,vllm_port),"mlx":MLXEngine(self.root,mlx_port)}
     def engine(self,name):
-        if not isinstance(name,str) or name not in self.engines:raise ValueError("Choose llama or vllm")
+        if not isinstance(name,str) or name not in self.engines:raise ValueError("Choose llama, vllm or mlx")
         return self.engines[name]
     def state(self):
         return {"csrf":self.token,"root":str(self.root),"model_dir":str(self.dir),"engines":{name:e.state() for name,e in self.engines.items()}}
     def unload(self):
         with self.lock:
-            try:self.engines["llama"].unload()
-            finally:self.engines["vllm"].unload()
+            failures=[]
+            for name,engine in self.engines.items():
+                try:engine.unload()
+                except Exception as exc:failures.append(name+": "+str(exc))
+            if failures:raise OSError("Some managed servers could not stop: "+", ".join(failures))
 
 class Handler(BaseHTTPRequestHandler):
     server_version="RibbonLab/2"
@@ -70,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
                     if path=="/api/config":return self.response(200,{**eng.configuration(),"csrf":self.app.token})
                     if path=="/api/logs":return self.response(200,{"logs":eng.logs()})
                     return self.response(200,{"models":eng.models(query.get("refresh",["0"])[0]=="1"),"model_dir":str(self.app.dir)})
-                files={"/":("index.html","text/html; charset=utf-8"),"/studio.css":("studio.css","text/css; charset=utf-8"),"/studio.js":("studio.js","text/javascript; charset=utf-8")}
+                files={"/":("index.html","text/html; charset=utf-8"),"/studio.css":("studio.css","text/css; charset=utf-8"),"/studio.js":("studio.js","text/javascript; charset=utf-8"),"/icon.svg":("icon.svg","image/svg+xml")}
                 if path in files:
                     name,mime=files[path];return self.response(200,(WEB/name).read_bytes(),mime)
             else:
@@ -87,12 +91,13 @@ class Handler(BaseHTTPRequestHandler):
                         eng.unload();return self.response(200,{"ok":True})
                     settings=d.get("settings",{})
                     if not isinstance(settings,dict):raise ValueError("Expected settings object")
-                    # Never allow a managed engine to borrow the other engine's configured/active address.
-                    other=self.app.engine("vllm" if name=="llama" else "llama")
+                    # Configuration changes must not collide with any other managed engine.
                     port=settings.get("port",eng.configuration()["settings"]["port"])
-                    state=other.state()
-                    other_settings=other.configuration()["settings"]
-                    if port==other_settings["port"] or state.get("active_settings") and port==state["active_settings"]["port"]:raise ValueError("Port belongs to the other configured engine")
+                    for other_name,other in self.app.engines.items():
+                        if other_name==name:continue
+                        other_settings=other.configuration()["settings"]
+                        state=other.state()
+                        if port==other_settings["port"] or state.get("active_settings") and port==state["active_settings"]["port"]:raise ValueError("Port belongs to "+other_name+" (configured or running)")
                     if path=="/api/load":eng.load(settings);return self.response(200,{"ok":True})
                     eng.config(settings);return self.response(200,{"ok":True,"settings":eng.configuration()["settings"]})
             return self.response(404,{"error":"Not found"})
@@ -117,6 +122,8 @@ def serve():
     atexit.register(app.unload)
     print(f"Ribbon AI Lab • http://{LOOP}:{PORT}",flush=True)
     try:server.serve_forever()
-    finally:app.unload();server.server_close()
+    finally:
+        try:app.unload()
+        finally:server.server_close()
 
 if __name__=="__main__":serve()

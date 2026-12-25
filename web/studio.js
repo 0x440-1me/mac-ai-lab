@@ -2,10 +2,11 @@
 const $=id=>document.getElementById(id);
 const meta={
  llama:{name:"llama.cpp",eyebrow:"NATIVE INFERENCE · GGUF",description:"Configure local GGUF inference, context, GPU offload, sampling defaults and server networking.",glyph:"◈",log:"llama-server.log",port:8080},
- vllm:{name:"vLLM Metal",eyebrow:"NATIVE INFERENCE · APPLE SILICON",description:"Configure native Metal inference, MLX/HF models, selected experimental GGUF models, memory and batching.",glyph:"▦",log:"vllm.log",port:8082}
+ vllm:{name:"vLLM Metal",eyebrow:"NATIVE INFERENCE · APPLE SILICON",description:"Configure native Metal inference, MLX/HF models, selected experimental GGUF models, memory and batching.",glyph:"▦",log:"vllm.log",port:8082},
+ mlx:{name:"MLX-LM",eyebrow:"NATIVE INFERENCE · MLX",description:"Configure Apple Silicon language models, prompt caching, batching and serving through the local MLX-LM engine.",glyph:"⊞",log:"mlx.log",port:8081}
 };
 let engine="llama",view="settings",csrf="",busy=false,seq=0,noticeTimer=null,logText="",revealedKey=null,showAdvanced=false;
-const stores={llama:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}},vllm:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}}};
+const stores={llama:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}},vllm:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}},mlx:{models:[],settings:{},draft:{},fields:[],presets:[],status:{}}};
 const current=()=>stores[engine];
 const labelStatus=s=>({ready:"Ready",running:"Running",loading:"Loading",starting:"Starting",failed:"Error",error:"Error",offline:"Offline",stopped:"Offline",missing:"Not installed",stopping:"Stopping",unhealthy:"Unhealthy"})[s]||"Offline";
 const isRunning=s=>["ready","running","loading","starting","stopping","unhealthy"].includes(s);
@@ -50,7 +51,7 @@ async function readAll(target=engine,discard=false){
   renderAll();
 }
 async function poll(){
-  for(const target of ["llama","vllm"]){
+  for(const target of Object.keys(stores)){
     try{const j=await api("status",target);stores[target].status=j.engine&&typeof j.engine==="object"?j.engine:j;updateDot(target);}
     catch(e){if(target===engine){$("monitorDetail").textContent="Cannot refresh status: "+e.message;}}
   }
@@ -58,7 +59,7 @@ async function poll(){
   if(view==="logs")await loadLogs();
   else if(!revealedKey){await loadLogs(true);}
 }
-function updateDot(target){const s=stores[target].status.status||"offline";$(target==="llama"?"llamaDot":"vllmDot").className="dot "+s;}
+function updateDot(target){const s=stores[target].status.status||"offline";$(target+"Dot").className="dot "+s;}
 function renderAll(){
   renderTitle();renderSettings();renderModels();renderStatus();renderActions();renderView();
 }
@@ -88,11 +89,11 @@ function makeField(f){
   let input,parse;
   if(["boolean","bool","checkbox","toggle"].includes(type)){
     input=document.createElement("input");input.type="checkbox";input.checked=!!value;label.className="check-label";label.append(input);wrap.append(label);parse=()=>input.checked;
-  }else if(type==="model"||type==="auxiliary"||type==="select"||Array.isArray(f.options)||Array.isArray(f.choices)||(f.key==="model"&&engine==="vllm"&&["local","gguf"].includes(s.draft.source||"local"))){
+  }else if(type==="model"||type==="auxiliary"||type==="select"||Array.isArray(f.options)||Array.isArray(f.choices)||(f.key==="model"&&engine!=="llama"&&["local","gguf"].includes(s.draft.source||"local"))){
     input=document.createElement("select");const isModel=type==="model"||f.key==="model"||f.key==="model_id";
-    const auxiliary=type==="auxiliary";const opts=(isModel||auxiliary)?s.models.filter(m=>(!auxiliary||m.kind===f.kind||(f.kind==="draft"&&m.eligible!==false))&&(engine!=="vllm"||!isModel||(s.draft.source==="gguf"?m.format==="gguf":m.format==="safetensors"||!m.format))).map(m=>({value:m.id,label:(m.name||m.id)+(Number.isFinite(m.bytes)?" · "+fmtBytes(m.bytes):""),disabled:!auxiliary&&m.eligible===false,reason:m.reason})): (f.options||f.choices||[]).map(optionObject);
+    const auxiliary=type==="auxiliary";const opts=(isModel||auxiliary)?s.models.filter(m=>(!auxiliary||m.kind===f.kind||(f.kind==="draft"&&m.eligible!==false))&&(engine==="llama"||!isModel||(s.draft.source==="gguf"?m.format==="gguf":m.format==="safetensors"||!m.format))).map(m=>({value:m.id,label:(m.name||m.id)+(Number.isFinite(m.bytes)?" · "+fmtBytes(m.bytes):""),disabled:!auxiliary&&m.eligible===false,reason:m.reason})): (f.options||f.choices||[]).map(optionObject);
     if(isModel||auxiliary||!opts.length)input.append(new Option(auxiliary?"None":opts.length?"Select a model…":"No models found",""));
-    for(const opt of opts){const labels={local:"Local Safetensors / MLX",hf:"Hugging Face repository",gguf:"Local GGUF (experimental)",hf_gguf:"Hugging Face GGUF (experimental)"};const optionLabel=f.key==="source"&&engine==="vllm"?labels[opt.value]||opt.label:opt.label;const op=new Option(String(optionLabel??opt.value),String(opt.value));op.disabled=!!opt.disabled;op.title=opt.reason||String(opt.label??opt.value);input.append(op);}
+    for(const opt of opts){const labels={local:"Local Safetensors / MLX",hf:"Hugging Face repository",gguf:"Local GGUF (experimental)",hf_gguf:"Hugging Face GGUF (experimental)"};const optionLabel=f.key==="source"&&engine!=="llama"?labels[opt.value]||opt.label:opt.label;const op=new Option(String(optionLabel??opt.value),String(opt.value));op.disabled=!!opt.disabled;op.title=opt.reason||String(opt.label??opt.value);input.append(op);}
     if(value!==""&&!Array.from(input.options).some(o=>o.value===String(value))){const missing=new Option(String(value)+" · unavailable",String(value));missing.disabled=true;input.append(missing);}
     input.value=String(value);
     parse=()=>{const match=opts.find(o=>String(o.value)===input.value);return match?match.value:input.value;};
@@ -101,13 +102,13 @@ function makeField(f){
     input=document.createElement("textarea");input.value=String(value);input.rows=3;parse=()=>input.value;wrap.append(label,input);
   }else{
     input=document.createElement("input");const numeric=["integer","int","number","float"].includes(type);input.type=numeric?"number":type==="password"?"password":"text";input.value=String(value);
-    if(numeric){input.required=true;if(Number.isFinite(f.min))input.min=String(f.min);if(Number.isFinite(f.max))input.max=String(f.max);input.step=String(f.step??(["float","number"].includes(type)?"any":1));}
+    if(numeric){input.required=true;if(Number.isFinite(f.min))input.min=String(f.min);if(Number.isFinite(f.max))input.max=String(f.max);input.step=["float","number"].includes(type)?"any":"1";}
     if(f.placeholder)input.placeholder=String(f.placeholder);else if(engine==="vllm"&&f.key==="model"&&s.draft.source==="hf_gguf")input.placeholder="namespace/repository:QUANT";
     parse=()=>numeric?(input.value===""?null:Number(input.value)):input.value;wrap.append(label,input);
   }
   input.id=id;input.dataset.key=f.key;input.disabled=!!f.disabled||!!f.readonly;
   input.addEventListener("input",()=>{if(!input.checkValidity()){$("dirtyBadge").hidden=false;renderActions();return;}s.draft[f.key]=parse();renderActions();});
-  input.addEventListener("change",()=>{if(input.checkValidity()){s.draft[f.key]=parse();if(f.key==="source"&&engine==="vllm"){s.draft.model="";renderSettings();}renderActions();}});
+  input.addEventListener("change",()=>{if(input.checkValidity()){s.draft[f.key]=parse();if(f.key==="source"&&engine!=="llama"){s.draft.model="";renderSettings();}else if(s.fields.some(candidate=>candidate.visible_if&&Object.hasOwn(candidate.visible_if,f.key))){renderSettings();}renderActions();}});
   if(f.help||f.description){const small=document.createElement("small");small.id=id+"-help";small.textContent=f.help||f.description;input.setAttribute("aria-describedby",small.id);wrap.append(small);}
   return wrap;
 }
@@ -130,9 +131,9 @@ function renderModels(){
     const row=document.createElement("article");row.className="model-row";const icon=document.createElement("span");icon.className="model-icon";icon.textContent="◈";const body=document.createElement("div"),title=document.createElement("b"),detail=document.createElement("small");title.textContent=m.name||m.id;
     detail.textContent=[m.format==="gguf"&&engine==="vllm"?"GGUF · experimental":m.kind||m.architecture|| (engine==="llama"?"GGUF":"MLX / HF"),Number.isFinite(m.bytes)?fmtBytes(m.bytes):"",m.shards>1?m.shards+" shards":"",m.reason||""].filter(Boolean).join(" · ");body.append(title,detail);
     const button=document.createElement("button");button.className="secondary model-use";button.textContent=m.eligible===false?"Unavailable":"Use model";button.disabled=m.eligible===false||busy;
-    button.addEventListener("click",()=>{const field=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id");if(!field){tell("This runtime has no model selector.");return;}s.draft[field.key]=m.id;if(engine==="vllm")s.draft.source=m.format==="gguf"?"gguf":"local";renderSettings();renderActions();setView("settings");});row.append(icon,body,button);rows.append(row);
+    button.addEventListener("click",()=>{const field=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id");if(!field){tell("This runtime has no model selector.");return;}s.draft[field.key]=m.id;if(engine!=="llama")s.draft.source=engine==="vllm"&&m.format==="gguf"?"gguf":"local";renderSettings();renderActions();setView("settings");});row.append(icon,body,button);rows.append(row);
   }
-  if(!list.length){const empty=document.createElement("div");empty.className="empty-models";const title=document.createElement("strong");title.textContent=s.models.length?"No matching models":"No models found";const body=document.createElement("p");body.textContent=s.models.length?"Try another filter.":engine==="llama"?"Place supported GGUF files in the lab model directory, then rescan.":"Place supported local MLX/Hugging Face model folders or eligible experimental GGUFs in the lab model directory, then rescan.";empty.append(title,body);rows.append(empty);}
+  if(!list.length){const empty=document.createElement("div");empty.className="empty-models";const title=document.createElement("strong");title.textContent=s.models.length?"No matching models":"No models found";const body=document.createElement("p");body.textContent=s.models.length?"Try another filter.":engine==="llama"?"Place supported GGUF files in the lab model directory, then rescan." :engine==="vllm"?"Place supported local MLX/Hugging Face model folders or eligible experimental GGUFs in the lab model directory, then rescan.":"Place supported MLX/Hugging Face model folders in the lab model directory, then rescan.";empty.append(title,body);rows.append(empty);}
 }
 function metric(label,value,title){const d=document.createElement("div");d.className="metric";const l=document.createElement("span");l.textContent=label;const b=document.createElement("strong");b.textContent=value??"—";if(title)d.title=title;d.append(l,b);return d;}
 function renderStatus(){
@@ -140,8 +141,8 @@ function renderStatus(){
  $("engineBadge").className="status "+status;$("engineBadge").lastElementChild.textContent=nice;
  $("monitorBadge").textContent=nice;$("monitorOrb").className="monitor-orb "+status;$("monitorStatus").textContent=nice;$("monitorDetail").textContent=st.detail||(st.installed===false?"Install with ./install.sh "+engine+".":!running?"Server is not running.":"Managed local process.");
  $("heroModel").textContent=running?(st.model||st.active_settings?.model||"No model loaded"):(s.draft.model?"Selected: "+s.draft.model:"No model selected");$("heroModel").title=$("heroModel").textContent;
- $("endpoint").textContent=st.endpoint||"http://127.0.0.1:"+meta[engine].port+"/v1";$("apiAlias").textContent=(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name?"Model alias: "+(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name)+" · ":"")+(st.auth_enabled?"Bearer auth enabled":"OpenAI-compatible API");$("keyPanel").hidden=!(st.auth_enabled||s.settings.api_key_enabled);
- $("metrics").replaceChildren(metric("Process ID",metrics.pid??st.pid??"—"),metric("Uptime",fmtTime(metrics.uptime_seconds??metrics.uptime??st.uptime_seconds)),metric("Context",metrics.context??st.active_settings?.ctx_size??st.active_settings?.max_model_len??st.context??s.settings.ctx_size??s.settings.max_model_len??"—"),metric("Process RSS",fmtBytes(metrics.rss_bytes??metrics.memory_bytes??st.rss_bytes),"Measured process footprint, if reported"));
+ $("endpoint").textContent=st.endpoint||"http://127.0.0.1:"+meta[engine].port+"/v1";$("apiAlias").textContent=(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name||engine==="mlx"?"Model alias: "+(st.alias||st.active_settings?.served_model_name||s.settings.served_model_name||"default_model")+" · ":"")+(st.auth_supported===false?"Native API has no authentication; loopback only":st.auth_enabled?"Bearer auth enabled":"OpenAI-compatible API");$("keyPanel").hidden=st.auth_supported===false||!(st.auth_enabled||s.settings.api_key_enabled);
+ $("metrics").replaceChildren(metric("Process ID",metrics.pid??st.pid??"—"),metric("Uptime",fmtTime(metrics.uptime_seconds??metrics.uptime??st.uptime_seconds)),engine==="mlx"?metric("Output limit",st.active_settings?.max_tokens??s.settings.max_tokens??"—","Default reply length, not the model context window"):metric("Context",metrics.context??st.active_settings?.ctx_size??st.active_settings?.max_model_len??st.context??s.settings.ctx_size??s.settings.max_model_len??"—"),metric("Process RSS",fmtBytes(metrics.rss_bytes??metrics.memory_bytes??st.rss_bytes),"Measured process footprint, if reported"));
  const extra=Object.entries(metrics).filter(([key,val])=>!["pid","uptime_seconds","uptime","context","rss_bytes","memory_bytes"].includes(key)&&typeof val!=="object"&&val!==null);
  for(const [key,val] of extra.slice(0,6))$("metrics").append(metric(readable(key),/bytes$/.test(key)?fmtBytes(val):typeof val==="number"?Number(val.toFixed(2)).toLocaleString():String(val)));
  const modelKey=s.fields.find(f=>f.type==="model"||f.key==="model"||f.key==="model_id")?.key||"model";

@@ -27,7 +27,9 @@ class HttpTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory()
         self.dir=Path(self.temp.name);self.ep=free();self.vp=free()
         while self.vp==self.ep:self.vp=free()
-        self.a=st.Studio(self.dir,self.ep,self.vp);self.hp=free();self.e=self.a.engine("llama")
+        self.mp=free()
+        while self.mp in (self.ep,self.vp):self.mp=free()
+        self.a=st.Studio(self.dir,self.ep,self.vp,self.mp);self.hp=free();self.e=self.a.engine("llama")
         self.s=st.ThreadingHTTPServer(("127.0.0.1",self.hp),st.Handler);self.s.app=self.a
         self.thread=threading.Thread(target=self.s.serve_forever,daemon=True);self.thread.start()
     def tearDown(self):
@@ -45,10 +47,12 @@ class HttpTests(unittest.TestCase):
     def status(self,engine="llama"):return self.call("/api/status?engine="+engine)[1]
     def test_empty_and_no_chat(self):
         n,x=self.call("/api/state");self.assertEqual(n,200)
-        self.assertEqual(set(x["engines"]),{"llama","vllm"})
-        self.assertEqual([v["status"] for v in x["engines"].values()],["offline","offline"])
+        self.assertEqual(set(x["engines"]),{"llama","vllm","mlx"})
+        self.assertEqual([v["status"] for v in x["engines"].values()],["offline","offline","offline"])
         self.assertEqual(self.call("/api/models?engine=llama")[1]["models"],[])
         self.assertEqual(self.call("/",parse=False)[0],200)
+        self.assertEqual(self.call("/icon.svg",parse=False)[0],200)
+        self.assertEqual(self.status("mlx")["auth_supported"],False)
         for old in ("/api/chat","/api/session","/api/sessions/test"):
             self.assertEqual(self.call(old,{} if old!="/api/sessions/test" else None)[0],404)
         self.assertFalse((self.dir/"studio"/"sessions").exists())
@@ -61,6 +65,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.set_config({"extra_args":["--agent"]})[0],400)
         self.assertEqual(self.call("/api/status?engine=arbitrary")[0],400)
         self.assertEqual(self.call("/api/key",{"engine":"llama"},{"X-Lab-Token":"wrong"})[0],403)
+        n,body=self.call("/api/key",{"engine":"mlx"});self.assertEqual(n,200);self.assertEqual(body["key"],"")
     def test_models(self):
         d=self.e.dir/"library";gguf(d/"small.gguf");gguf(d/"qwen-MTP.gguf");gguf(d/"vision.gguf","clip")
         for i in (1,2):gguf(d/("split-%05d-of-00002.gguf"%i))
@@ -89,6 +94,9 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.set_config({"template_file":"/etc/passwd"})[0],400)
         self.assertEqual(self.set_config({"port":self.vp})[0],400)
         self.assertEqual(self.set_config({"port":self.ep},"vllm")[0],400)
+        self.assertEqual(self.set_config({"port":self.mp},"llama")[0],400)
+        self.assertEqual(self.set_config({"port":self.mp},"vllm")[0],400)
+        self.assertEqual(self.set_config({"port":self.vp},"mlx")[0],400)
     def test_api_key_local_explicit(self):
         self.assertEqual(self.call("/api/key",{"engine":"llama"})[0],400)
         self.assertEqual(self.set_config({"api_key_enabled":True})[0],200)

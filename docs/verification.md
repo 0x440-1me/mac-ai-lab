@@ -2,7 +2,7 @@
 
 ## Runtime Studio and inference
 
-The final dashboard is **configuration only**, with separate llama.cpp and vLLM Metal engines. It has no chat pane, history store or chat relay. External clients communicate directly with a loaded engine.
+The final dashboard is **configuration only**, with separate llama.cpp, vLLM Metal and MLX-LM engines. It has no chat pane, history store or chat relay. External clients communicate directly with a loaded engine.
 
 An official Linux x86-64 CPU build of llama.cpp (b13708, commit `237d04487`) ran the upstream CI GGUF `ggml-org-dev/stories15M/stories15M-q4_0.gguf` (19,077,344 bytes). The tested artifacts were hash-checked and **are not bundled**. The dashboard discovered the model despite a 32,000-entry tokenizer preceding architecture metadata, applied the validated native flags and observed Ready. An authenticated API request to the **native** /v1 endpoint streamed genuine generated tokens (64 in the browser-assisted QA fixture), and unauthenticated /v1/models was rejected with HTTP 401. Actual process RSS, prompt/generation token counters and speed were visible; immediate same-port restart succeeded. This tests the serving path; the small base model is not a useful coding model or a Metal benchmark.
 
@@ -12,9 +12,17 @@ A distinct vLLM-Metal executable fixture exercised the validated command line, l
 
 ![Active vLLM dashboard controlled by a deterministic contract fixture, not real Metal inference](vllm-contract.webp)
 
-![Final experimental GGUF configuration view using synthetic example model references, uninstalled test environment](vllm-studio.webp)
+![Final experimental GGUF configuration view using a documented model/tokenizer example saved offline, uninstalled test environment](vllm-studio.webp)
 
-The real public entry point `./install.sh --studio-only` → `./lab start` → `/api/state` → `./lab stop` was exercised on Linux, including duplicate start, immediate restart and duplicate stop. Both engine states and loopback ports were checked. All 58 portable automated tests passed, and the optional browser smoke covered desktop/390px mobile rendering, model selection, advanced settings, save/revert, restart-required, immediate same-port restart, key reveal/hide and process logs. The portable suite covers installer version/asset resolution, absence of the removed engine from new installations and preservation of legacy files, ownership and safe retirement, SMB transfer logic with local test files, settings and path bounds, CSRF/Host checks, no-chat API enforcement, GGUF shards and sidecars, port collision avoidance, generated key privacy and serving process ownership.
+A distinct MLX-LM contract fixture checked official v0.32.2 flag construction, local Safetensors/tokenizer filtering and HF ID validation, scoped state, actual process RSS/uptime, cache/concurrency and quantized-KV constraint enforcement. Its HTTP health response is a fixture, not genuine MLX inference or throughput. Each of the three engines was started and stopped/restarted independently; stopping one left the other two serving.
+
+![Active MLX-LM configuration against a labelled fixture, not Metal inference](mlx-studio.webp)
+
+The real public entry point `./install.sh --studio-only` → `./lab start` → `/api/state` → `./lab stop` was exercised on Linux, including duplicate start, immediate restart and duplicate stop. All three engine states and loopback ports were checked. All 86 portable automated tests passed, and the optional browser smoke covered desktop/390px mobile rendering, model selection, advanced settings, save/revert, restart-required, immediate same-port restart, key reveal/hide and process logs. The portable suite covers root chooser, separately installed VS Code and LazyVim contract tests, installer version/asset resolution, absence of the removed engine from new installations and preservation of legacy files, ownership and safe retirement, SMB transfer logic with local test files, settings and path bounds, CSRF/Host checks, no-chat API enforcement, GGUF shards and sidecars, port collision avoidance, generated key privacy and serving process ownership.
+
+## Private remote control
+
+A real OpenSSH client connected to an isolated AsyncSSH test server using ephemeral Ed25519 host/client keys, strict pinned host-key verification, and same-port local forwarding over two loopback addresses. The forwarded dashboard returned valid status and accepted a CSRF-protected mutation. Wrong hosts, wrong ports, foreign origins, cross-site metadata, and missing CSRF tokens were rejected. Reproduce optionally with `python3 tests/ssh_forward_smoke.py` in a separate test environment with AsyncSSH 2.22.0 and OpenSSH; otherwise the lightweight forwarded-Host unit tests run without optional dependencies. The Mac and Windows PC's actual pairing have not been exercised.
 
 ## Not tested on hardware
 
