@@ -31,6 +31,11 @@ class ProfileAPI(fixture.CatalogAPI):
         cfg=self.studio("/api/config?engine=llama")[1]["settings"]
         self.assertEqual((cfg["ctx_size"],cfg["temperature"],cfg["port"]),(16384,.85,self.port))
         self.assertEqual(self.studio("/api/load",{"engine":"llama","settings":{"model_catalog_enabled":True}})[0],200)
+        advertised={m["id"]:m for m in self.api("/v1/models")[1]["data"]}
+        self.assertEqual(advertised["alpha-renamed"]["context_length"],4096)
+        self.assertEqual(advertised["beta"]["context_length"],16384)
+        self.assertEqual(advertised["beta"]["n_ctx"],16384)
+        self.assertIn("declared_context_length",advertised["beta"])
         self.assertEqual(self.api("/v1/models/load",{"model":"alpha-renamed"})[0],200)
         self.assertEqual((self.e.active_settings["ctx_size"],self.e.active_settings["temperature"]),(4096,.25))
         self.assertEqual(self.api("/v1/models/unload",{"model":"alpha-renamed"})[0],200)
@@ -38,8 +43,10 @@ class ProfileAPI(fixture.CatalogAPI):
         self.assertEqual((self.e.active_settings["ctx_size"],self.e.active_settings["temperature"]),(16384,.85))
         self.assertEqual(self.studio("/api/model-profile",{"engine":"llama","model":b,"settings":{"ctx_size":8192}})[0],200)
         self.assertEqual(self.e.active_settings["ctx_size"],16384)
+        self.assertEqual(next(m for m in self.api("/v1/models")[1]["data"] if m["id"]=="beta")["context_length"],16384)
         status=self.studio("/api/status?engine=llama")[1];self.assertTrue(status["profile_pending"]);self.assertFalse(status["needs_restart"])
         self.assertEqual(self.api("/v1/models/unload",{"model":"beta"})[0],200)
+        self.assertEqual(next(m for m in self.api("/v1/models")[1]["data"] if m["id"]=="beta")["context_length"],8192)
         self.assertEqual(self.api("/v1/models/load",{"model":"beta"})[0],200)
         self.assertEqual((self.e.active_settings["ctx_size"],self.e.active_settings["temperature"]),(8192,.85))
         self.assertEqual(self.studio("/api/unload",{"engine":"llama"})[0],200)

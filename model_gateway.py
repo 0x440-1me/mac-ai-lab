@@ -171,12 +171,38 @@ class Gateway:
                 self.engine.tokenizer_path(profile["tokenizer"],row.get("architecture"));return True
             except (ValueError,OSError,TypeError):return False
         return True
+    def advertised_context(self,key,row,loaded):
+        """The OpenAI-compatible model list advertises the serving window,
+        not the larger training declaration. A pending profile edit applies
+        only on the next load, so a resident model retains its active value."""
+        active=self.engine.active_settings
+        cfg=dict(active) if key==loaded and active and active.get("model")==key else self.profiles.get(key,row)
+        if self.name=="llama":
+            n=cfg.get("ctx_size")
+            if n==0:n=row.get("context_length") # explicit native model default
+            slots=cfg.get("parallel",1)
+            # llama.cpp's configured KV capacity is shared/split across slots.
+            # The per-request conservative allocation must not be overstated.
+            if type(n) is int and n>0 and type(slots) is int and slots>0:return n//slots
+        elif self.name=="vllm":
+            n=cfg.get("max_model_len")
+            if type(n) is int and n>0:return n
+        # MLX-LM has no universal hard context flag; reply max_tokens is not
+        # a context window. Do not tell clients an unverified usable size.
+        return None
     def catalog(self):
         rows,aliases=self.aliases.mapping()
         p=self.engine.proc;loaded=self.model if self.ready and p is not None and p.poll() is None else None
-        return [{"id":aliases[key],"object":"model","created":0,"owned_by":"ribbon-ai-lab",
-            "name":Path(key).name,"loaded":key==loaded,"context_length":row.get("context_length"),
-            "bytes":row.get("bytes")} for key,row in rows.items() if self.row_available(key,row)]
+        result=[]
+        for key,row in rows.items():
+            if not self.row_available(key,row):continue
+            context=self.advertised_context(key,row,loaded)
+            item={"id":aliases[key],"object":"model","created":0,"owned_by":"ribbon-ai-lab",
+                  "name":Path(key).name,"loaded":key==loaded,"context_length":context,
+                  "declared_context_length":row.get("context_length"),"bytes":row.get("bytes")}
+            if context is not None:item["n_ctx"]=context
+            result.append(item)
+        return result
     def resolve(self,alias):
         rows,aliases=self.aliases.mapping(True)
         if alias is None:

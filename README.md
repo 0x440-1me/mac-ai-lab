@@ -144,7 +144,7 @@ In the **Models** tab each compatible installed model has its own editable API a
 
 OpenAI-compatible endpoints on the configured address and port:
 
-- GET `/v1/models` lists installed supported model aliases (no local file paths), with loaded status, optional context length and size.
+- GET `/v1/models` lists installed supported model aliases (no local file paths), with loaded status, configured/active serving context length and size. Model-declared training context is provided separately as \`declared_context_length\`; clients should budget against \`context_length\`, which is the actual configured serving limit, not the training maximum.
 - POST `/v1/chat/completions`, `/v1/completions`, or `/v1/embeddings` accepts a listed alias as `model` and cold-loads that model. Configure client request timeouts for up to 600 seconds on first load; subsequent inference uses normal runtime speed.
 - POST `/v1/models/load` with `{"model":"model-alias","ttl":120}` explicitly loads a model. TTL override is optional, 1–86400 seconds; the model retains that TTL for subsequent inference until a new override or model switch. Inference requests also accept optional `ttl` seconds.
 - POST `/v1/models/unload` with `{"model":"model-alias"}` unloads only that model's weights and keeps the gateway listening. Active requests prevent model switching and unloading (HTTP 409).
